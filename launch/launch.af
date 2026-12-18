@@ -1,11 +1,25 @@
 # andrewframes: the launch film. Black and white, one dot.
 # Render:  af render launch.af | sh -c "$(af ffmpeg launch.af launch.mp4)"
 
-video 1920x1080 fps=30 duration=30 gray grain=0.035 vignette=0.25 motionblur=4
+video 1920x1080 fps=30 duration=30 gray grain=0.035 vignette=0.25 motionblur=8
 font bold=../assets/fonts/InterDisplay-Bold.ttf
 font black=../assets/fonts/InterDisplay-Black.ttf
 font med=../assets/fonts/InterDisplay-Medium.ttf
 font light=../assets/fonts/InterDisplay-Light.ttf
+
+# Sound: synthesized design (sound/gen.py) under a Caramel-2 voiceover (voice/script.json).
+audio sound/sfx.wav at=0 volume=0.55
+audio voice/00.wav at=0.8
+audio voice/01.wav at=3.4
+audio voice/02a.wav at=5.75
+audio voice/02b.wav at=7.25
+audio voice/03.wav at=9.5
+audio voice/04.wav at=11.6
+audio voice/05.wav at=14.6
+audio voice/06.wav at=17.4
+audio voice/07.wav at=19.3
+audio voice/08.wav at=22.1
+audio voice/09.wav at=26.0
 
 # A slow push on everything, so nothing ever sits dead still.
 group
@@ -54,7 +68,7 @@ group
   text "No node_modules." font=black size=170 tracking=-0.045 x=960 y=540 from=7.12 to=7.3
     blur 7.12:0 7.3:18
     scale 7.12:1 7.3:0.85 incubic
-  text "126 MB" font=black size=330 tracking=-0.05 x=960 y=520 from=7.3 to=9.6 fill=1
+  text "114 MB" font=black size=330 tracking=-0.05 x=960 y=520 from=7.3 to=9.6 fill=1
     scale 7.3:0.7 7.7:1 9.0:1.03 snap
     opacity 7.3:0 7.42:1 9.2:1 9.6:0
     blur 9.1:0 9.6:30
@@ -102,9 +116,9 @@ group
       opacity 11.9:0 11.95:1
     text "af" font=black size=92 tracking=-0.04 x=1330 y=470 fill=0
       scale 12.0:0 12.45:1 outback
-    text "Written in Rattle." font=bold size=64 tracking=-0.03 x=1330 y=640 stagger=0.035 rise=40 lstart=12.6 ldur=0.5
+    text "Written in Rattle." font=bold size=64 tracking=-0.03 x=1330 y=640 stagger=0.035 rise=40 lstart=13.0 ldur=0.5
     text "one static binary · no runtime" font=med size=28 x=1330 y=705 fill=0.55 reveal=0
-      reveal 13.3:0 13.8:1 snap
+      reveal 13.6:0 14.0:1 snap
 
   # 6 ── "It renders faster." ───────────────────────── 14.6 – 16.9
   group from=14.6 to=16.9
@@ -121,13 +135,13 @@ group
       opacity 15.1:0 15.3:1
     rect x=1110 y=640 w=700 h=22 radius=11 fill=0.35 reveal=0
       reveal 15.1:0 15.9:1 linear
-    text "13.7 s" font=med size=30 align=left x=1490 y=640 fill=0.55
+    text "15.3 s" font=med size=30 align=left x=1490 y=640 fill=0.55
       opacity 15.85:0 15.95:1
     text "andrewframes" font=med size=30 align=left x=420 y=700
       opacity 15.2:0 15.4:1
     rect x=1110 y=700 w=700 h=22 radius=11 fill=1 reveal=0
       reveal 15.2:0 15.7:0.67 linear
-    text "9.2 s" font=med size=30 align=left x=1490 y=700
+    text "10.2 s" font=med size=30 align=left x=1490 y=700
       opacity 15.65:0 15.75:1
 
   # 7 ── "It weighs almost nothing." ────────────────── 16.9 – 19.2
@@ -135,7 +149,7 @@ group
     opacity 18.8:1 19.2:0
     ring x=700 y=560 r=330 width=3 fill=0.55 sweep=0
       sweep 16.9:0 17.6:360 snap
-    text "126 MB" font=bold size=64 x=700 y=560 fill=0.55
+    text "114 MB" font=bold size=64 x=700 y=560 fill=0.55
       opacity 17.3:0 17.6:1
     text "HyperFrames, installed" font=med size=26 x=700 y=640 fill=0.4
       opacity 17.4:0 17.7:1

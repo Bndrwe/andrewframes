@@ -31,15 +31,27 @@ It is built for agents. A scene is a flat text file with one element per line, s
 
 Same 8 s 1080p30 scene in both (64 staggered tiles, a counter, a title, a rotating gradient): [`bench/hyperframes`](bench/hyperframes) and [`bench/andrewframes/bench.af`](bench/andrewframes/bench.af). Both encode with x264 `-preset faster -crf 16`. Run it yourself with `bench/run.sh`.
 
-@BENCH@
+| | HyperFrames 0.10.49 | andrewframes |
+|---|---|---|
+| render to MP4, 240 frames | 15.3 s | **10.2 s** |
+| of which drawing frames | not separable | 4.7 s |
+| install | 114 MB of npm packages (75), plus Chrome (296 MB headless shell) | **0.56 MB**, one binary |
+| runtime | Node, headless Chrome, GSAP | none |
+| scene source | 3.1 KB HTML (loops) + 73 KB GSAP | 16.7 KB text (each of the 64 tiles written out by `bench/make-bench-scene.py`) |
 
-Frame 90 from each renderer is visually the same scene; see [`bench/compare.png`](bench/compare.png).
+Best of 3 runs on a 4 core cloud VM, with one core taken by another job during both runs, so treat the ratio as the result rather than the absolute times. HyperFrames ran on its fastest path (chrome-headless-shell with `beginFrame`). With andrewframes, x264 is now the bottleneck: the renderer draws 240 frames in 4.7 s and ffmpeg spends the rest encoding.
+
+The frame at 3 s from each, HyperFrames on the left, andrewframes on the right:
+
+![HyperFrames vs andrewframes](bench/compare.png)
 
 ## What is and isn't proved
 
 Rattle can prove memory safety and that a program's arithmetic doesn't overflow. andrewframes is written in Rattle's Rust dialect so it can be built that way, but:
 
-@RATTLE@
+- **The current binary is not built by Rattle.** Rattle has no prebuilt compiler; bootstrapping one takes four to six hours on 12 cores and 32 GiB. This was attempted on a 4 core, 15 GiB VM and did not finish (the VM restarted during stage 1, and the bootstrap starts over each time). The binary measured above comes from `tools/dev-build.sh`, which compiles the same `.rt` sources with rustc.
+- `tools/build.sh` builds with `rattle build --unproved`, which checks types and borrows but no proofs. It has not been run yet.
+- Nothing here has been proved. Indexing and arithmetic are written so that a proved build is possible (no `unsafe`, no foreign code, no allocator tricks), but no proof obligations have been discharged.
 
 ## Layout
 
@@ -70,7 +82,7 @@ While a Rattle compiler isn't available, `tools/dev-build.sh` compiles the same 
 
 ## The launch film
 
-`launch/launch.af` is the 30 second launch film, black and white, made entirely with af. The voiceover is [Caramel-2](https://cloudy.so/caramel) running on CPU; `launch/voice/script.json` holds the lines. Particles and speed lines come from `launch/fx/gen.py` and are pulled in with `include`.
+[Watch it](docs/launch.mp4). `launch/launch.af` is the 30 second launch film, black and white, made entirely with af. The voiceover is [Caramel-2](https://cloudy.so/caramel) running on CPU (`launch/voice/gen.py`, lines in `launch/voice/script.json`). The sound design is synthesized by `launch/sound/gen.py`. It renders, with 8x motion blur, in 2 min 19 s on 4 cores. Particles and speed lines come from `launch/fx/gen.py` and are pulled in with `include`.
 
 ```sh
 af render launch/launch.af | sh -c "$(af ffmpeg launch/launch.af launch.mp4)"
