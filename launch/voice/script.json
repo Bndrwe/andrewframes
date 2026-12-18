@@ -1,0 +1,12 @@
+[
+  ["This is a dot.", "normal"],
+  ["It doesn't need a browser.", "normal"],
+  ["Or a framework. <p:200> Or over a hundred megabytes.", "normal"],
+  ["Just a text file,", "normal"],
+  ["and one tiny program, written in Rattle.", "normal"],
+  ["It renders faster.", "normal"],
+  ["It weighs almost nothing.", "normal"],
+  ["And your agent already speaks it.", "happy"],
+  ["Big ideas. <p:200> Small dot.", "normal"],
+  ["Andrew frames.", "normal"]
+]

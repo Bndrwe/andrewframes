@@ -1,0 +1,295 @@
+//! Affine transforms and vector paths. Curves are flattened to line segments
+//! in device space, with a tolerance tied to the transform's scale.
+
+#[derive(Clone, Copy)]
+pub struct Transform {
+    pub a: f32,
+    pub b: f32,
+    pub c: f32,
+    pub d: f32,
+    pub e: f32,
+    pub f: f32,
+}
+
+impl Transform {
+    pub fn identity() -> Transform {
+        Transform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: 0.0, f: 0.0 }
+    }
+    pub fn translate(x: f32, y: f32) -> Transform {
+        Transform { a: 1.0, b: 0.0, c: 0.0, d: 1.0, e: x, f: y }
+    }
+    pub fn scale(sx: f32, sy: f32) -> Transform {
+        Transform { a: sx, b: 0.0, c: 0.0, d: sy, e: 0.0, f: 0.0 }
+    }
+    pub fn rotate(deg: f32) -> Transform {
+        let r = deg * std::f32::consts::PI / 180.0;
+        let (s, c) = (r.sin(), r.cos());
+        Transform { a: c, b: s, c: -s, d: c, e: 0.0, f: 0.0 }
+    }
+    /// `self` applied after `o`: (self * o)(p) = self(o(p)).
+    pub fn mul(&self, o: &Transform) -> Transform {
+        Transform {
+            a: self.a * o.a + self.c * o.b,
+            b: self.b * o.a + self.d * o.b,
+            c: self.a * o.c + self.c * o.d,
+            d: self.b * o.c + self.d * o.d,
+            e: self.a * o.e + self.c * o.f + self.e,
+            f: self.b * o.e + self.d * o.f + self.f,
+        }
+    }
+    pub fn apply(&self, x: f32, y: f32) -> (f32, f32) {
+        (self.a * x + self.c * y + self.e, self.b * x + self.d * y + self.f)
+    }
+    /// The largest stretch the transform applies, for flattening tolerance.
+    pub fn max_scale(&self) -> f32 {
+        let sx = (self.a * self.a + self.b * self.b).sqrt();
+        let sy = (self.c * self.c + self.d * self.d).sqrt();
+        if sx > sy { sx } else { sy }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Seg {
+    Move(f32, f32),
+    Line(f32, f32),
+    Quad(f32, f32, f32, f32),
+    Cubic(f32, f32, f32, f32, f32, f32),
+    Close,
+}
+
+#[derive(Clone)]
+pub struct Path {
+    pub segs: Vec<Seg>,
+}
+
+const K: f32 = 0.5522847498; // circle-to-bezier handle length
+
+impl Path {
+    pub fn new() -> Path {
+        Path { segs: Vec::new() }
+    }
+    pub fn move_to(&mut self, x: f32, y: f32) -> &mut Path {
+        self.segs.push(Seg::Move(x, y));
+        self
+    }
+    pub fn line_to(&mut self, x: f32, y: f32) -> &mut Path {
+        self.segs.push(Seg::Line(x, y));
+        self
+    }
+    pub fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) -> &mut Path {
+        self.segs.push(Seg::Quad(cx, cy, x, y));
+        self
+    }
+    pub fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) -> &mut Path {
+        self.segs.push(Seg::Cubic(c1x, c1y, c2x, c2y, x, y));
+        self
+    }
+    pub fn close(&mut self) -> &mut Path {
+        self.segs.push(Seg::Close);
+        self
+    }
+    pub fn extend(&mut self, o: &Path) {
+        for s in o.segs.iter() {
+            self.segs.push(*s);
+        }
+    }
+
+    pub fn rect(x: f32, y: f32, w: f32, h: f32) -> Path {
+        let mut p = Path::new();
+        p.move_to(x, y).line_to(x + w, y).line_to(x + w, y + h).line_to(x, y + h).close();
+        p
+    }
+
+    pub fn rounded_rect(x: f32, y: f32, w: f32, h: f32, r: f32) -> Path {
+        let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+        if r <= 0.0 {
+            return Path::rect(x, y, w, h);
+        }
+        let k = r * K;
+        let mut p = Path::new();
+        p.move_to(x + r, y)
+            .line_to(x + w - r, y)
+            .cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r)
+            .line_to(x + w, y + h - r)
+            .cubic_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h)
+            .line_to(x + r, y + h)
+            .cubic_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r)
+            .line_to(x, y + r)
+            .cubic_to(x, y + r - k, x + r - k, y, x + r, y)
+            .close();
+        p
+    }
+
+    /// An outlined rounded rect of stroke `width`, as an outer contour and a
+    /// reversed inner one, so the middle stays empty.
+    pub fn frame(x: f32, y: f32, w: f32, h: f32, r: f32, width: f32) -> Path {
+        let mut p = Path::polygon(&rrect_points(x, y, w, h, r, false));
+        let i = width.min(w / 2.0).min(h / 2.0);
+        p.extend(&Path::polygon(&rrect_points(x + i, y + i, w - 2.0 * i, h - 2.0 * i, (r - i).max(0.0), true)));
+        p
+    }
+
+    pub fn ellipse(cx: f32, cy: f32, rx: f32, ry: f32) -> Path {
+        let (kx, ky) = (rx * K, ry * K);
+        let mut p = Path::new();
+        p.move_to(cx + rx, cy)
+            .cubic_to(cx + rx, cy + ky, cx + kx, cy + ry, cx, cy + ry)
+            .cubic_to(cx - kx, cy + ry, cx - rx, cy + ky, cx - rx, cy)
+            .cubic_to(cx - rx, cy - ky, cx - kx, cy - ry, cx, cy - ry)
+            .cubic_to(cx + kx, cy - ry, cx + rx, cy - ky, cx + rx, cy)
+            .close();
+        p
+    }
+
+    pub fn circle(cx: f32, cy: f32, r: f32) -> Path {
+        Path::ellipse(cx, cy, r, r)
+    }
+
+    /// A filled annular sector between radii r0 < r1, from angle a0 to a1 (degrees,
+    /// 0 = up, clockwise). A full sweep gives a ring.
+    pub fn arc_band(cx: f32, cy: f32, r0: f32, r1: f32, a0: f32, a1: f32) -> Path {
+        let mut p = Path::new();
+        let sweep = a1 - a0;
+        if sweep.abs() < 0.01 {
+            return p;
+        }
+        let n = ((sweep.abs() / 4.0).ceil() as usize).max(2);
+        let pt = |r: f32, a: f32| {
+            let rad = (a - 90.0) * std::f32::consts::PI / 180.0;
+            (cx + r * rad.cos(), cy + r * rad.sin())
+        };
+        if sweep.abs() >= 359.99 {
+            let mut i = 0;
+            while i <= n {
+                let (x, y) = pt(r1, a0 + sweep * i as f32 / n as f32);
+                if i == 0 { p.move_to(x, y); } else { p.line_to(x, y); }
+                i += 1;
+            }
+            p.close();
+            let mut j = 0;
+            while j <= n {
+                let (x, y) = pt(r0, a1 - sweep * j as f32 / n as f32);
+                if j == 0 { p.move_to(x, y); } else { p.line_to(x, y); }
+                j += 1;
+            }
+            p.close();
+            return p;
+        }
+        let mut i = 0;
+        while i <= n {
+            let (x, y) = pt(r1, a0 + sweep * i as f32 / n as f32);
+            if i == 0 { p.move_to(x, y); } else { p.line_to(x, y); }
+            i += 1;
+        }
+        let mut j = 0;
+        while j <= n {
+            let (x, y) = pt(r0, a1 - sweep * j as f32 / n as f32);
+            p.line_to(x, y);
+            j += 1;
+        }
+        p.close();
+        p
+    }
+
+    /// A straight stroke with square ends, as a quad.
+    pub fn line(x0: f32, y0: f32, x1: f32, y1: f32, width: f32) -> Path {
+        let (dx, dy) = (x1 - x0, y1 - y0);
+        let len = (dx * dx + dy * dy).sqrt().max(1e-6);
+        let (nx, ny) = (-dy / len * width / 2.0, dx / len * width / 2.0);
+        let mut p = Path::new();
+        p.move_to(x0 + nx, y0 + ny).line_to(x1 + nx, y1 + ny).line_to(x1 - nx, y1 - ny).line_to(x0 - nx, y0 - ny).close();
+        p
+    }
+
+    pub fn polygon(pts: &[(f32, f32)]) -> Path {
+        let mut p = Path::new();
+        let mut first = true;
+        for q in pts.iter() {
+            if first { p.move_to(q.0, q.1); first = false; } else { p.line_to(q.0, q.1); }
+        }
+        p.close();
+        p
+    }
+
+    /// Flatten into closed polygons in device space.
+    pub fn flatten(&self, t: &Transform, out: &mut Vec<Vec<(f32, f32)>>) {
+        let tol = 0.2 / t.max_scale().max(1e-6);
+        let mut cur: Vec<(f32, f32)> = Vec::new();
+        let (mut sx, mut sy) = (0.0f32, 0.0f32);
+        let (mut px, mut py) = (0.0f32, 0.0f32);
+        for s in self.segs.iter() {
+            match *s {
+                Seg::Move(x, y) => {
+                    if cur.len() > 1 {
+                        out.push(cur);
+                    }
+                    cur = Vec::new();
+                    cur.push(t.apply(x, y));
+                    sx = x; sy = y; px = x; py = y;
+                }
+                Seg::Line(x, y) => {
+                    cur.push(t.apply(x, y));
+                    px = x; py = y;
+                }
+                Seg::Quad(cx, cy, x, y) => {
+                    let dd = ((px - 2.0 * cx + x).abs() + (py - 2.0 * cy + y).abs()) / 4.0;
+                    let n = ((dd / tol).sqrt().ceil() as usize).max(1).min(64);
+                    let mut i = 1;
+                    while i <= n {
+                        let u = i as f32 / n as f32;
+                        let v = 1.0 - u;
+                        cur.push(t.apply(v * v * px + 2.0 * u * v * cx + u * u * x, v * v * py + 2.0 * u * v * cy + u * u * y));
+                        i += 1;
+                    }
+                    px = x; py = y;
+                }
+                Seg::Cubic(c1x, c1y, c2x, c2y, x, y) => {
+                    let d1 = (px - 2.0 * c1x + c2x).abs() + (py - 2.0 * c1y + c2y).abs();
+                    let d2 = (c1x - 2.0 * c2x + x).abs() + (c1y - 2.0 * c2y + y).abs();
+                    let dd = d1.max(d2) * 0.75;
+                    let n = ((dd / tol).sqrt().ceil() as usize).max(1).min(96);
+                    let mut i = 1;
+                    while i <= n {
+                        let u = i as f32 / n as f32;
+                        let v = 1.0 - u;
+                        let (b0, b1, b2, b3) = (v * v * v, 3.0 * v * v * u, 3.0 * v * u * u, u * u * u);
+                        cur.push(t.apply(b0 * px + b1 * c1x + b2 * c2x + b3 * x, b0 * py + b1 * c1y + b2 * c2y + b3 * y));
+                        i += 1;
+                    }
+                    px = x; py = y;
+                }
+                Seg::Close => {
+                    if cur.len() > 1 {
+                        out.push(cur);
+                    }
+                    cur = Vec::new();
+                    px = sx; py = sy;
+                    cur.push(t.apply(sx, sy));
+                }
+            }
+        }
+        if cur.len() > 1 {
+            out.push(cur);
+        }
+    }
+}
+
+/// Points around a rounded rect, clockwise (or reversed).
+fn rrect_points(x: f32, y: f32, w: f32, h: f32, r: f32, rev: bool) -> Vec<(f32, f32)> {
+    let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+    let n = ((r / 2.0) as usize).max(1).min(24);
+    let corners = [(x + w - r, y + r, -90.0f32), (x + w - r, y + h - r, 0.0), (x + r, y + h - r, 90.0), (x + r, y + r, 180.0)];
+    let mut pts: Vec<(f32, f32)> = Vec::new();
+    for c in corners.iter() {
+        let mut i = 0;
+        while i <= n {
+            let a = (c.2 + 90.0 * i as f32 / n as f32) * std::f32::consts::PI / 180.0;
+            pts.push((c.0 + r * a.cos(), c.1 + r * a.sin()));
+            i += 1;
+        }
+    }
+    if rev {
+        pts.reverse();
+    }
+    pts
+}

@@ -1,0 +1,163 @@
+//! Time, easing, interpolation, springs and deterministic noise.
+//! Everything is a pure function of time, so any frame renders on any thread.
+
+pub fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+pub fn lerp(a: f64, b: f64, t: f64) -> f64 {
+    a + (b - a) * t
+}
+
+/// 0..1 progress of `t` through the window [start, start + dur], clamped.
+pub fn prog(t: f64, start: f64, dur: f64) -> f64 {
+    if dur <= 0.0 {
+        return if t >= start { 1.0 } else { 0.0 };
+    }
+    clamp((t - start) / dur, 0.0, 1.0)
+}
+
+/// Piecewise keyframes: `keys` is a list of (time, value), eased between neighbours.
+pub fn keys(t: f64, keys: &[(f64, f64)], ease: Ease) -> f64 {
+    let n = keys.len();
+    if n == 0 {
+        return 0.0;
+    }
+    if t <= keys[0].0 {
+        return keys[0].1;
+    }
+    let mut i = 1;
+    while i < n {
+        if t <= keys[i].0 {
+            let (t0, v0) = keys[i - 1];
+            let (t1, v1) = keys[i];
+            return lerp(v0, v1, ease.apply(prog(t, t0, t1 - t0)));
+        }
+        i += 1;
+    }
+    keys[n - 1].1
+}
+
+#[derive(Clone, Copy)]
+pub enum Ease {
+    Linear,
+    InQuad, OutQuad, InOutQuad,
+    InCubic, OutCubic, InOutCubic,
+    InQuart, OutQuart, InOutQuart,
+    InExpo, OutExpo, InOutExpo,
+    InSine, OutSine, InOutSine,
+    InBack, OutBack, InOutBack,
+    OutElastic,
+    OutBounce,
+    /// CSS-style cubic bezier (x1, y1, x2, y2).
+    Bezier(f64, f64, f64, f64),
+}
+
+fn back(t: f64, s: f64) -> f64 {
+    t * t * ((s + 1.0) * t - s)
+}
+
+fn bounce_out(t: f64) -> f64 {
+    let n = 7.5625;
+    let d = 2.75;
+    if t < 1.0 / d {
+        n * t * t
+    } else if t < 2.0 / d {
+        let u = t - 1.5 / d;
+        n * u * u + 0.75
+    } else if t < 2.5 / d {
+        let u = t - 2.25 / d;
+        n * u * u + 0.9375
+    } else {
+        let u = t - 2.625 / d;
+        n * u * u + 0.984375
+    }
+}
+
+fn out_of(f: fn(f64) -> f64, t: f64) -> f64 {
+    1.0 - f(1.0 - t)
+}
+
+fn in_out_of(f: fn(f64) -> f64, t: f64) -> f64 {
+    if t < 0.5 { f(2.0 * t) / 2.0 } else { 1.0 - f(2.0 - 2.0 * t) / 2.0 }
+}
+
+fn quad(t: f64) -> f64 { t * t }
+fn cubic(t: f64) -> f64 { t * t * t }
+fn quart(t: f64) -> f64 { t * t * t * t }
+fn expo(t: f64) -> f64 { if t <= 0.0 { 0.0 } else { (2.0f64).powf(10.0 * t - 10.0) } }
+fn sine(t: f64) -> f64 { 1.0 - (t * std::f64::consts::PI / 2.0).cos() }
+fn back_std(t: f64) -> f64 { back(t, 1.70158) }
+
+fn bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
+    if x <= 0.0 {
+        return 0.0;
+    }
+    if x >= 1.0 {
+        return 1.0;
+    }
+    let cx = 3.0 * x1;
+    let bx = 3.0 * (x2 - x1) - cx;
+    let ax = 1.0 - cx - bx;
+    let cy = 3.0 * y1;
+    let by = 3.0 * (y2 - y1) - cy;
+    let ay = 1.0 - cy - by;
+    // Bisection is plenty here and has no failure modes.
+    let mut lo = 0.0;
+    let mut hi = 1.0;
+    let mut t = x;
+    let mut i = 0;
+    while i < 40 {
+        let sx = ((ax * t + bx) * t + cx) * t;
+        if (sx - x).abs() < 1e-7 {
+            break;
+        }
+        if sx < x { lo = t; } else { hi = t; }
+        t = (lo + hi) / 2.0;
+        i += 1;
+    }
+    ((ay * t + by) * t + cy) * t
+}
+
+impl Ease {
+    pub fn apply(self, t: f64) -> f64 {
+        let t = clamp(t, 0.0, 1.0);
+        match self {
+            Ease::Linear => t,
+            Ease::InQuad => quad(t),
+            Ease::OutQuad => out_of(quad, t),
+            Ease::InOutQuad => in_out_of(quad, t),
+            Ease::InCubic => cubic(t),
+            Ease::OutCubic => out_of(cubic, t),
+            Ease::InOutCubic => in_out_of(cubic, t),
+            Ease::InQuart => quart(t),
+            Ease::OutQuart => out_of(quart, t),
+            Ease::InOutQuart => in_out_of(quart, t),
+            Ease::InExpo => expo(t),
+            Ease::OutExpo => out_of(expo, t),
+            Ease::InOutExpo => in_out_of(expo, t),
+            Ease::InSine => sine(t),
+            Ease::OutSine => out_of(sine, t),
+            Ease::InOutSine => in_out_of(sine, t),
+            Ease::InBack => back_std(t),
+            Ease::OutBack => out_of(back_std, t),
+            Ease::InOutBack => in_out_of(back_std, t),
+            Ease::OutElastic => {
+                if t <= 0.0 || t >= 1.0 {
+                    t
+                } else {
+                    let p = 0.3;
+                    (2.0f64).powf(-10.0 * t) * ((t - p / 4.0) * (2.0 * std::f64::consts::PI) / p).sin() + 1.0
+                }
+            }
+            Ease::OutBounce => bounce_out(t),
+            Ease::Bezier(a, b, c, d) => bezier(a, b, c, d, t),
+        }
+    }
+}
+
+/// Apple-ish "fast out, soft landing" curve used across the launch film.
+pub const SNAP: Ease = Ease::Bezier(0.16, 1.0, 0.3, 1.0);
+/// Symmetric, weighty camera move.
+pub const GLIDE: Ease = Ease::Bezier(0.65, 0.0, 0.35, 1.0);
+

@@ -1,0 +1,679 @@
+//! The .af scene format: one element per line, keyframes indented below it.
+//!
+//!     video 1920x1080 fps=30 duration=6 gray grain=0.05
+//!     font display=../assets/fonts/InterDisplay-Bold.ttf
+//!     text "Small dot." x=960 y=540 size=140 from=0 to=3
+//!       opacity 0:0 0.4:1 snap
+//!
+//! Times are absolute seconds. Every numeric property can be animated.
+
+use crate::canvas::{gray, Blend, Canvas, Color, Paint};
+use crate::ease::{keys, prog, Ease, GLIDE, SNAP};
+use crate::font::Font;
+use crate::geom::Path;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    Text,
+    Rect,
+    Circle,
+    Ring,
+    Line,
+    Group,
+}
+
+pub const PROPS: [&str; 33] = [
+    "x", "y", "x2", "y2", "w", "h", "r", "width", "size", "scale", "sx", "sy", "rotate", "opacity", "blur",
+    "tracking", "radius", "sweep", "angle", "draw", "stagger", "rise", "ldur", "lstart", "reveal", "fill",
+    "from", "to", "align", "stroke", "px", "py", "value",
+];
+const X: usize = 0;
+const Y: usize = 1;
+const X2: usize = 2;
+const Y2: usize = 3;
+const W: usize = 4;
+const H: usize = 5;
+const R: usize = 6;
+const WIDTH: usize = 7;
+const SIZE: usize = 8;
+const SCALE: usize = 9;
+const SX: usize = 10;
+const SY: usize = 11;
+const ROTATE: usize = 12;
+const OPACITY: usize = 13;
+const BLUR: usize = 14;
+const TRACKING: usize = 15;
+const RADIUS: usize = 16;
+const SWEEP: usize = 17;
+const ANGLE: usize = 18;
+const DRAW: usize = 19;
+const STAGGER: usize = 20;
+const RISE: usize = 21;
+const LDUR: usize = 22;
+const LSTART: usize = 23;
+const REVEAL: usize = 24;
+const FILL: usize = 25;
+const FROM: usize = 26;
+const TO: usize = 27;
+const ALIGN: usize = 28;
+const STROKE: usize = 29;
+const PX: usize = 30;
+const PY: usize = 31;
+const VALUE: usize = 32;
+const N: usize = 33;
+
+fn defaults() -> Vec<f64> {
+    let mut d = vec![0.0; N];
+    d[W] = 100.0;
+    d[H] = 100.0;
+    d[R] = 50.0;
+    d[WIDTH] = 4.0;
+    d[SIZE] = 100.0;
+    d[SCALE] = 1.0;
+    d[SX] = 1.0;
+    d[SY] = 1.0;
+    d[OPACITY] = 1.0;
+    d[SWEEP] = 360.0;
+    d[DRAW] = 1.0;
+    d[LDUR] = 0.6;
+    d[LSTART] = -1.0;
+    d[REVEAL] = 1.0;
+    d[FILL] = 1.0;
+    d[TO] = 1e9;
+    d[ALIGN] = 0.5;
+    d
+}
+
+pub struct Track {
+    pub keys: Vec<(f64, f64)>,
+    pub ease: Ease,
+}
+
+pub struct Node {
+    pub kind: Kind,
+    pub line: usize,
+    indent: usize,
+    pub base: Vec<f64>,
+    pub tracks: Vec<Option<Track>>,
+    pub text: String,
+    pub font: usize,
+    pub color: Option<Color>,
+    /// Gradient: (radial?, from, to, angle or radius, cx, cy).
+    pub grad: Option<(bool, Color, Color, f32, f32, f32)>,
+    /// Ease for per-letter entrances.
+    pub lease: Ease,
+    pub blend: Blend,
+    pub children: Vec<usize>,
+}
+
+pub struct Audio {
+    pub path: String,
+    pub at: f64,
+    pub volume: f64,
+}
+
+pub struct Scene {
+    pub width: usize,
+    pub height: usize,
+    pub fps: u32,
+    pub duration: f64,
+    pub gray: bool,
+    pub motion_blur: u32,
+    pub shutter: f64,
+    pub grain: f32,
+    pub vignette: f32,
+    pub bg: Color,
+    pub fonts: Vec<Font>,
+    pub font_names: Vec<String>,
+    pub nodes: Vec<Node>,
+    pub roots: Vec<usize>,
+    pub audio: Vec<Audio>,
+}
+
+impl Scene {
+    pub fn frames(&self) -> u32 {
+        (self.duration * self.fps as f64).round() as u32
+    }
+}
+
+pub fn ease_named(s: &str) -> Option<Ease> {
+    let e = match s {
+        "linear" => Ease::Linear,
+        "in" | "inquad" => Ease::InQuad,
+        "out" | "outquad" => Ease::OutQuad,
+        "inout" | "inoutquad" => Ease::InOutQuad,
+        "incubic" => Ease::InCubic,
+        "outcubic" => Ease::OutCubic,
+        "inoutcubic" => Ease::InOutCubic,
+        "inquart" => Ease::InQuart,
+        "outquart" => Ease::OutQuart,
+        "inoutquart" => Ease::InOutQuart,
+        "inexpo" => Ease::InExpo,
+        "outexpo" => Ease::OutExpo,
+        "inoutexpo" => Ease::InOutExpo,
+        "insine" => Ease::InSine,
+        "outsine" => Ease::OutSine,
+        "inoutsine" => Ease::InOutSine,
+        "inback" => Ease::InBack,
+        "outback" => Ease::OutBack,
+        "inoutback" => Ease::InOutBack,
+        "elastic" => Ease::OutElastic,
+        "bounce" => Ease::OutBounce,
+        "snap" => SNAP,
+        "glide" => GLIDE,
+        _ => return None,
+    };
+    Some(e)
+}
+
+fn prop_index(s: &str) -> Option<usize> {
+    let mut i = 0;
+    while i < N {
+        if PROPS[i] == s {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn kind_named(s: &str) -> Option<Kind> {
+    match s {
+        "text" => Some(Kind::Text),
+        "rect" => Some(Kind::Rect),
+        "circle" => Some(Kind::Circle),
+        "ring" => Some(Kind::Ring),
+        "line" => Some(Kind::Line),
+        "group" => Some(Kind::Group),
+        _ => None,
+    }
+}
+
+fn hex_color(s: &str) -> Option<Color> {
+    let h = s.strip_prefix('#')?;
+    let v = u32::from_str_radix(h, 16).ok()?;
+    match h.len() {
+        3 => Some(crate::canvas::rgb(
+            ((v >> 8) & 15) as f32 / 15.0,
+            ((v >> 4) & 15) as f32 / 15.0,
+            (v & 15) as f32 / 15.0,
+        )),
+        6 => Some(crate::canvas::hex(v)),
+        _ => None,
+    }
+}
+
+/// Split a line into tokens; "quoted strings" stay whole (\" and \n escapes).
+fn tokens(line: &str) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    let mut chars = line.chars();
+    let mut had = false;
+    while let Some(ch) = chars.next() {
+        if quoted {
+            if ch == '\\' {
+                match chars.next() {
+                    Some('n') => cur.push('\n'),
+                    Some(c) => cur.push(c),
+                    None => {}
+                }
+            } else if ch == '"' {
+                quoted = false;
+            } else {
+                cur.push(ch);
+            }
+        } else if ch == '"' {
+            quoted = true;
+            had = true;
+        } else if ch == '#' && !had && cur.is_empty() {
+            break;
+        } else if ch == ' ' || ch == '\t' {
+            if had || !cur.is_empty() {
+                out.push(std::mem::take(&mut cur));
+            }
+            had = false;
+        } else {
+            cur.push(ch);
+        }
+    }
+    if quoted {
+        return Err(String::from("unclosed quote"));
+    }
+    if had || !cur.is_empty() {
+        out.push(cur);
+    }
+    Ok(out)
+}
+
+/// grad=linear,#from,#to[,ANGLE]  or  grad=radial,#from,#to,RADIUS[,CX,CY]
+fn parse_grad(v: &str) -> Result<(bool, Color, Color, f32, f32, f32), String> {
+    let p: Vec<&str> = v.split(',').collect();
+    let usage = "grad=linear,#from,#to[,angle] or grad=radial,#from,#to,radius[,cx,cy]";
+    if p.len() < 3 {
+        return Err(String::from(usage));
+    }
+    let radial = match p[0] {
+        "linear" => false,
+        "radial" => true,
+        _ => return Err(String::from(usage)),
+    };
+    let c0 = hex_color(p[1]).ok_or(String::from(usage))?;
+    let c1 = hex_color(p[2]).ok_or(String::from(usage))?;
+    let f = |i: usize, d: f64| -> Result<f32, String> { match p.get(i) { Some(x) => Ok(num(x, "grad")? as f32), None => Ok(d as f32) } };
+    Ok((radial, c0, c1, f(3, if radial { 100.0 } else { 180.0 })?, f(4, 0.0)?, f(5, 0.0)?))
+}
+
+fn num(s: &str, what: &str) -> Result<f64, String> {
+    match s.parse::<f64>() {
+        Ok(v) if v.is_finite() => Ok(v),
+        _ => Err(format!("{} must be a number, got `{}`", what, s)),
+    }
+}
+
+/// Parse a scene. Paths in it are resolved against `dir`. Errors read
+/// `line N: message`.
+pub fn parse(src: &str, dir: &str) -> Result<Scene, String> {
+    let mut s = Scene {
+        width: 1920,
+        height: 1080,
+        fps: 30,
+        duration: 5.0,
+        gray: false,
+        motion_blur: 1,
+        shutter: 0.5,
+        grain: 0.0,
+        vignette: 0.0,
+        bg: gray(0.0),
+        fonts: Vec::new(),
+        font_names: Vec::new(),
+        nodes: Vec::new(),
+        roots: Vec::new(),
+        audio: Vec::new(),
+    };
+    let mut groups: Vec<usize> = Vec::new();
+    let mut ln = 0;
+    for raw in src.lines() {
+        ln += 1;
+        let r = parse_line(&mut s, &mut groups, raw, dir);
+        if let Err(e) = r {
+            return Err(format!("line {}: {}", ln, e));
+        }
+        if let Some(last) = s.nodes.last_mut() {
+            if last.line == 0 {
+                last.line = ln;
+            }
+        }
+    }
+    let dur = s.duration;
+    for n in s.nodes.iter_mut() {
+        if n.base[TO] >= 1e9 {
+            n.base[TO] = dur;
+        }
+    }
+    Ok(s)
+}
+
+fn path_in(dir: &str, p: &str) -> String {
+    if p.starts_with('/') || dir.is_empty() {
+        String::from(p)
+    } else {
+        format!("{}/{}", dir, p)
+    }
+}
+
+fn parse_line(s: &mut Scene, groups: &mut Vec<usize>, raw: &str, dir: &str) -> Result<(), String> {
+    let mut indent = 0;
+    for ch in raw.chars() {
+        if ch == ' ' { indent += 1; } else if ch == '\t' { indent += 2; } else { break; }
+    }
+    let t = tokens(raw)?;
+    if t.is_empty() {
+        return Ok(());
+    }
+    let head = t[0].as_str();
+    if head == "video" {
+        for a in t[1..].iter() {
+            if let Some((w, h)) = a.split_once('x') {
+                if let (Ok(w), Ok(h)) = (w.parse::<usize>(), h.parse::<usize>()) {
+                    if w == 0 || h == 0 || w > 8192 || h > 8192 {
+                        return Err(String::from("video size must be 1..8192 on each side"));
+                    }
+                    s.width = w;
+                    s.height = h;
+                    continue;
+                }
+            }
+            if a == "gray" {
+                s.gray = true;
+                continue;
+            }
+            let (k, v) = a.split_once('=').ok_or(format!("video: expected key=value, got `{}`", a))?;
+            match k {
+                "fps" => s.fps = num(v, "fps")?.max(1.0).min(240.0) as u32,
+                "duration" => s.duration = num(v, "duration")?.max(0.0),
+                "motionblur" => s.motion_blur = num(v, "motionblur")?.max(1.0).min(64.0) as u32,
+                "shutter" => s.shutter = num(v, "shutter")?,
+                "grain" => s.grain = num(v, "grain")? as f32,
+                "vignette" => s.vignette = num(v, "vignette")? as f32,
+                "bg" => s.bg = hex_color(v).ok_or(format!("bg must be #rgb or #rrggbb, got `{}`", v))?,
+                _ => return Err(format!("video has no setting `{}` (fps duration motionblur shutter grain vignette bg gray WxH)", k)),
+            }
+        }
+        return Ok(());
+    }
+    if head == "font" {
+        for a in t[1..].iter() {
+            let (k, v) = a.split_once('=').ok_or(String::from("font: write font NAME=path.ttf"))?;
+            let p = path_in(dir, v);
+            match std::fs::read(&p) {
+                Ok(bytes) => {
+                    if bytes.len() < 12 {
+                        return Err(format!("`{}` is not a font", p));
+                    }
+                    s.fonts.push(Font::parse(bytes));
+                    s.font_names.push(String::from(k));
+                }
+                Err(_) => return Err(format!("can't read font `{}`", p)),
+            }
+        }
+        return Ok(());
+    }
+    if head == "audio" {
+        let p = t.get(1).ok_or(String::from("audio: write audio PATH at=SECONDS volume=1"))?;
+        let mut a = Audio { path: path_in(dir, p), at: 0.0, volume: 1.0 };
+        for x in t[2..].iter() {
+            match x.split_once('=') {
+                Some(("at", v)) => a.at = num(v, "at")?,
+                Some(("volume", v)) => a.volume = num(v, "volume")?,
+                _ => return Err(format!("audio: unknown `{}` (at= volume=)", x)),
+            }
+        }
+        s.audio.push(a);
+        return Ok(());
+    }
+    if let Some(kind) = kind_named(head) {
+        while let Some(g) = groups.last() {
+            if s.nodes[*g].indent >= indent { groups.pop(); } else { break; }
+        }
+        let mut n = Node {
+            kind,
+            line: 0,
+            indent,
+            base: defaults(),
+            tracks: Vec::new(),
+            text: String::new(),
+            font: 0,
+            color: None,
+            grad: None,
+            lease: SNAP,
+            blend: Blend::Normal,
+            children: Vec::new(),
+        };
+        let mut k = 0;
+        while k < N {
+            n.tracks.push(None);
+            k += 1;
+        }
+        if kind == Kind::Group {
+            n.base[PX] = s.width as f64 / 2.0;
+            n.base[PY] = s.height as f64 / 2.0;
+        }
+        let mut rest = 1;
+        if kind == Kind::Text {
+            n.text = t.get(1).ok_or(String::from("text needs a \"quoted string\""))?.clone();
+            rest = 2;
+            if s.fonts.is_empty() {
+                return Err(String::from("text needs a font: add `font main=path/to/font.ttf` first"));
+            }
+        }
+        for a in t[rest..].iter() {
+            let (k, v) = a.split_once('=').ok_or(format!("expected key=value, got `{}`", a))?;
+            match k {
+                "font" => {
+                    n.font = s.font_names.iter().position(|f| f == v).ok_or(format!("no font named `{}`", v))?;
+                }
+                "blend" => {
+                    n.blend = match v {
+                        "normal" => Blend::Normal,
+                        "add" => Blend::Add,
+                        "difference" => Blend::Difference,
+                        "multiply" => Blend::Multiply,
+                        _ => return Err(format!("blend must be normal|add|difference|multiply, got `{}`", v)),
+                    };
+                }
+                "align" => {
+                    n.base[ALIGN] = match v {
+                        "left" => 0.0,
+                        "center" => 0.5,
+                        "right" => 1.0,
+                        _ => num(v, "align")?,
+                    };
+                }
+                "grad" => n.grad = Some(parse_grad(v)?),
+                "lease" => n.lease = ease_named(v).ok_or(format!("unknown ease `{}`", v))?,
+                "fill" if v.starts_with('#') => {
+                    n.color = Some(hex_color(v).ok_or(format!("bad color `{}`", v))?);
+                }
+                _ => {
+                    let p = prop_index(k).ok_or(format!("unknown property `{}`. Properties: {}", k, PROPS.join(" ")))?;
+                    n.base[p] = num(v, k)?;
+                }
+            }
+        }
+        let idx = s.nodes.len();
+        match groups.last() {
+            Some(g) => {
+                let g = *g;
+                s.nodes[g].children.push(idx);
+            }
+            None => s.roots.push(idx),
+        }
+        if kind == Kind::Group {
+            groups.push(idx);
+        }
+        s.nodes.push(n);
+        return Ok(());
+    }
+    if let Some(p) = prop_index(head) {
+        let n = s.nodes.last_mut().ok_or(String::from("keyframes need an element above them"))?;
+        if indent <= n.indent {
+            return Err(format!("indent keyframes for `{}` under their element", head));
+        }
+        let mut tr = Track { keys: Vec::new(), ease: Ease::Linear };
+        for a in t[1..].iter() {
+            match a.split_once(':') {
+                Some((tt, v)) => {
+                    let time = num(tt, "keyframe time")?;
+                    if let Some(last) = tr.keys.last() {
+                        if time < last.0 {
+                            return Err(format!("keyframe times must increase ({} after {})", time, last.0));
+                        }
+                    }
+                    tr.keys.push((time, num(v, head)?));
+                }
+                None => {
+                    tr.ease = ease_named(a).ok_or(format!(
+                        "unknown ease `{}` (linear in out inout in/out/inout+cubic|quart|expo|sine|back, elastic bounce snap glide)",
+                        a
+                    ))?;
+                }
+            }
+        }
+        if tr.keys.is_empty() {
+            return Err(format!("`{}` needs keyframes like 0:0 1.5:100", head));
+        }
+        n.tracks[p] = Some(tr);
+        return Ok(());
+    }
+    Err(format!(
+        "unknown `{}`. Lines start with video font audio text rect circle ring line group, or a property to animate",
+        head
+    ))
+}
+
+impl Node {
+    pub fn val(&self, p: usize, t: f64) -> f64 {
+        match &self.tracks[p] {
+            Some(tr) => keys(t, &tr.keys, tr.ease),
+            None => self.base[p],
+        }
+    }
+}
+
+/// Draw the scene at time `t` (seconds).
+pub fn draw(s: &Scene, c: &mut Canvas, t: f64, seed: u32) {
+    c.clear(s.bg);
+    for r in s.roots.iter() {
+        draw_node(s, c, *r, t);
+    }
+    if s.vignette > 0.0 {
+        c.vignette(s.vignette);
+    }
+    if s.grain > 0.0 {
+        c.grain(s.grain, seed);
+    }
+}
+
+fn draw_node(s: &Scene, c: &mut Canvas, i: usize, t: f64) {
+    let n = &s.nodes[i];
+    if t < n.val(FROM, t) || t >= n.val(TO, t) {
+        return;
+    }
+    let op = n.val(OPACITY, t).max(0.0).min(1.0) as f32;
+    if op <= 0.001 {
+        return;
+    }
+    let blur = n.val(BLUR, t) as f32;
+    if blur > 0.3 || (n.kind == Kind::Group && (op < 1.0 || n.blend != Blend::Normal)) {
+        c.save();
+        c.blend = n.blend;
+        c.layer(op, blur, |c| body(s, c, n, t));
+        c.restore();
+    } else {
+        c.save();
+        c.fade(op);
+        c.blend = n.blend;
+        body(s, c, n, t);
+        c.restore();
+    }
+}
+
+fn body(s: &Scene, c: &mut Canvas, n: &Node, t: f64) {
+    let v = |p: usize| n.val(p, t) as f32;
+    let paint = match n.grad {
+        Some((true, c0, c1, r, cx, cy)) => Paint::Radial(cx, cy, r, c0, c1),
+        Some((false, c0, c1, a, _, _)) => {
+            // CSS angles: 0 points up, 90 right. The line spans the box.
+            let (bw, bh) = if n.kind == Kind::Rect { (v(W), v(H)) } else { (2.0 * v(R), 2.0 * v(R)) };
+            let r = a * std::f32::consts::PI / 180.0;
+            let (dx, dy) = (r.sin(), -r.cos());
+            let half = ((bw * dx).abs() + (bh * dy).abs()) / 2.0;
+            Paint::Linear(-dx * half, -dy * half, dx * half, dy * half, c0, c1)
+        }
+        None => Paint::Solid(match n.color {
+            Some(col) => col,
+            None => gray(v(FILL)),
+        }),
+    };
+    let (x, y) = (v(X), v(Y));
+    let (sc, rot) = (v(SCALE), v(ROTATE));
+    if n.kind == Kind::Group {
+        let (px, py) = (v(PX), v(PY));
+        c.translate(x + px, y + py);
+        c.rotate(rot);
+        c.scale(sc * v(SX), sc * v(SY));
+        c.translate(-px, -py);
+        for ch in n.children.iter() {
+            draw_node(s, c, *ch, t);
+        }
+        return;
+    }
+    c.translate(x, y);
+    if rot != 0.0 {
+        c.rotate(rot);
+    }
+    c.scale(sc * v(SX), sc * v(SY));
+    match n.kind {
+        Kind::Rect => {
+            let (w, h, st) = (v(W), v(H), v(STROKE));
+            let p = if st > 0.0 {
+                Path::frame(-w / 2.0, -h / 2.0, w, h, v(RADIUS), st)
+            } else {
+                Path::rounded_rect(-w / 2.0, -h / 2.0, w, h, v(RADIUS))
+            };
+            let rv = v(REVEAL);
+            if rv < 0.999 {
+                let m = Path::rect(-w / 2.0 - 1.0, -h / 2.0 - 1.0, (w + 2.0) * rv.max(0.0), h + 2.0);
+                c.masked(&m, false, |c| c.fill(&p, paint));
+            } else {
+                c.fill(&p, paint);
+            }
+        }
+        Kind::Circle => {
+            let (r, st) = (v(R), v(STROKE));
+            if st > 0.0 {
+                c.fill(&Path::arc_band(0.0, 0.0, (r - st).max(0.0), r, 0.0, 360.0), paint);
+            } else {
+                c.fill(&Path::circle(0.0, 0.0, r), paint);
+            }
+        }
+        Kind::Ring => {
+            let (r, w, a) = (v(R), v(WIDTH), v(ANGLE));
+            c.fill(&Path::arc_band(0.0, 0.0, (r - w / 2.0).max(0.0), r + w / 2.0, a, a + v(SWEEP)), paint);
+        }
+        Kind::Line => {
+            let d = v(DRAW).max(0.0).min(1.0);
+            let (ex, ey) = ((v(X2) - x) * d, (v(Y2) - y) * d);
+            if d > 0.0 {
+                c.fill(&Path::line(0.0, 0.0, ex, ey, v(WIDTH)), paint);
+            }
+        }
+        Kind::Text => text(s, c, n, t, paint),
+        Kind::Group => {}
+    }
+}
+
+fn text(s: &Scene, c: &mut Canvas, n: &Node, t: f64, paint: Paint) {
+    let f = &s.fonts[n.font];
+    let v = |p: usize| n.val(p, t);
+    let size = v(SIZE) as f32;
+    // `{}` in the text shows the animated `value`, rounded.
+    let owned;
+    let txt: &str = if n.text.contains("{}") {
+        owned = n.text.replace("{}", &format!("{}", v(VALUE).round() as i64));
+        &owned
+    } else {
+        &n.text
+    };
+    let (glyphs, w) = f.layout(txt, size, v(TRACKING) as f32);
+    let x0 = -w * v(ALIGN) as f32;
+    let base = f.cap_height * size / f.units_per_em() / 2.0;
+    let rv = v(REVEAL) as f32;
+    let (stagger, rise) = (v(STAGGER), v(RISE) as f32);
+    let start = if v(LSTART) < 0.0 { v(FROM) } else { v(LSTART) };
+    let dur = v(LDUR);
+    let draw_glyphs = |c: &mut Canvas| {
+        if stagger == 0.0 && rise == 0.0 {
+            c.text(f, txt, x0, base, size, v(TRACKING) as f32, 0.0, paint);
+            return;
+        }
+        let mut i = 0;
+        for g in glyphs.iter() {
+            let e = n.lease.apply(prog(t, start + i as f64 * stagger, dur)) as f32;
+            if e > 0.001 {
+                c.save();
+                c.fade(e);
+                c.glyph(f, g.id, x0 + g.x, base + rise * (1.0 - e), size, paint);
+                c.restore();
+            }
+            i += 1;
+        }
+    };
+    if rv < 0.999 {
+        let m = Path::rect(x0 - size, -size * 2.0, (w + 2.0 * size) * rv.max(0.0), size * 4.0);
+        c.masked(&m, false, draw_glyphs);
+    } else {
+        draw_glyphs(c);
+    }
+}

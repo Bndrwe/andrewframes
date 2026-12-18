@@ -1,0 +1,300 @@
+//! af: render .af scenes to video. Built for agents: every command is one
+//! call, output is JSON or an image you can look at, errors name the line.
+
+#![dialect(Rust)]
+
+mod canvas;
+mod ease;
+mod font;
+mod geom;
+mod png;
+mod scene;
+
+use canvas::Canvas;
+use scene::Scene;
+use std::io::Write;
+
+const HELP: &str = "af: motion graphics from a text file, rendered natively.
+
+  af check SCENE                 validate; prints {\"ok\":true,...} or the failing line
+  af info SCENE                  JSON: size, fps, frames, pixel format, audio
+  af still SCENE SECONDS OUT.png render one frame to look at
+  af sheet SCENE OUT.png [N]     contact sheet of N frames (default 16) across the video
+  af render SCENE [--from S] [--to S] [--threads N]
+                                 raw frames to stdout (see `af info` for the format)
+  af ffmpeg SCENE OUT.mp4        print the ffmpeg command that encodes `af render`,
+                                 with the scene's audio mixed in
+  af help                        this text; the scene format is in AGENTS.md
+
+  Make an MP4:  af render s.af | sh -c \"$(af ffmpeg s.af out.mp4)\"";
+
+fn json_str(s: &str) -> String {
+    let mut o = String::from("\"");
+    for ch in s.chars() {
+        match ch {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            '\n' => o.push_str("\\n"),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+fn shell_str(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+fn fail(msg: &str) -> ! {
+    println!("{{\"ok\":false,\"error\":{}}}", json_str(msg));
+    std::process::exit(1)
+}
+
+fn load(path: &str) -> Scene {
+    let src = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(_) => fail(&format!("can't read {}", path)),
+    };
+    let dir = match path.rfind('/') {
+        Some(i) => &path[..i],
+        None => "",
+    };
+    match scene::parse(&src, dir) {
+        Ok(s) => s,
+        Err(e) => fail(&format!("{}: {}", path, e)),
+    }
+}
+
+/// Render frame `index` (with motion blur if the scene asks for it).
+fn frame(s: &Scene, c: &mut Canvas, acc: &mut Vec<f32>, index: u32) {
+    let t0 = index as f64 / s.fps as f64;
+    let n = s.motion_blur;
+    if n <= 1 {
+        scene::draw(s, c, t0, index);
+        return;
+    }
+    if acc.len() != c.px.len() {
+        *acc = vec![0.0; c.px.len()];
+    }
+    let mut k = 0;
+    while k < n {
+        let dt = s.shutter * ((k as f64 + 0.5) / n as f64 - 0.5) / s.fps as f64;
+        scene::draw(s, c, t0 + dt, index);
+        let mut i = 0;
+        while i < acc.len() {
+            acc[i] = if k == 0 { c.px[i] } else { acc[i] + c.px[i] };
+            i += 1;
+        }
+        k += 1;
+    }
+    let inv = 1.0 / n as f32;
+    let mut i = 0;
+    while i < acc.len() {
+        c.px[i] = acc[i] * inv;
+        i += 1;
+    }
+}
+
+fn arg_f64(args: &Vec<String>, i: usize, what: &str) -> f64 {
+    match args.get(i).map(|a| a.parse::<f64>()) {
+        Some(Ok(v)) => v,
+        _ => fail(&format!("expected {} at argument {}", what, i)),
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let cmd = args.get(1).map(|s| s.as_str()).unwrap_or("help");
+    if cmd == "help" || cmd == "--help" || args.len() < 3 {
+        println!("{}", HELP);
+        return;
+    }
+    let s = load(&args[2]);
+    let (w, h) = (s.width, s.height);
+    let pix = if s.gray { "gray" } else { "rgb24" };
+    match cmd {
+        "check" => {
+            let mut texts = 0;
+            for n in s.nodes.iter() {
+                if n.kind == scene::Kind::Text {
+                    texts += 1;
+                }
+            }
+            println!(
+                "{{\"ok\":true,\"elements\":{},\"texts\":{},\"fonts\":{},\"audio\":{},\"seconds\":{}}}",
+                s.nodes.len(), texts, s.fonts.len(), s.audio.len(), s.duration
+            );
+        }
+        "info" => {
+            let mut audio = String::new();
+            for (i, a) in s.audio.iter().enumerate() {
+                if i > 0 {
+                    audio.push(',');
+                }
+                audio.push_str(&format!("{{\"path\":{},\"at\":{},\"volume\":{}}}", json_str(&a.path), a.at, a.volume));
+            }
+            println!(
+                "{{\"width\":{},\"height\":{},\"fps\":{},\"frames\":{},\"seconds\":{},\"pix_fmt\":\"{}\",\"audio\":[{}]}}",
+                w, h, s.fps, s.frames(), s.duration, pix, audio
+            );
+        }
+        "still" => {
+            let t = arg_f64(&args, 3, "SECONDS");
+            let out = args.get(4).cloned().unwrap_or(String::from("still.png"));
+            let mut c = Canvas::new(w, h);
+            let mut acc: Vec<f32> = Vec::new();
+            frame(&s, &mut c, &mut acc, (t * s.fps as f64).round() as u32);
+            let mut bytes: Vec<u8> = Vec::new();
+            c.write_bytes(&mut bytes, s.gray, 0);
+            if std::fs::write(&out, png::encode(w, h, if s.gray { 1 } else { 3 }, &bytes)).is_err() {
+                fail(&format!("can't write {}", out));
+            }
+            println!("{{\"ok\":true,\"file\":{},\"seconds\":{}}}", json_str(&out), t);
+        }
+        "sheet" => sheet(&s, &args),
+        "render" => render(&s, &args),
+        "ffmpeg" => {
+            let out = match args.get(3) {
+                Some(o) => o.clone(),
+                None => fail("af ffmpeg SCENE OUT.mp4"),
+            };
+            let mut c = format!(
+                "ffmpeg -hide_banner -loglevel error -f rawvideo -pix_fmt {} -s {}x{} -r {} -i -",
+                pix, w, h, s.fps
+            );
+            for a in s.audio.iter() {
+                c.push_str(&format!(" -i {}", shell_str(&a.path)));
+            }
+            if !s.audio.is_empty() {
+                let mut f = String::new();
+                for (i, a) in s.audio.iter().enumerate() {
+                    let ms = (a.at * 1000.0).max(0.0).round() as i64;
+                    f.push_str(&format!("[{}:a]adelay={}|{},volume={}[a{}];", i + 1, ms, ms, a.volume, i));
+                }
+                for i in 0..s.audio.len() {
+                    f.push_str(&format!("[a{}]", i));
+                }
+                f.push_str(&format!("amix=inputs={}:normalize=0[aout]", s.audio.len()));
+                c.push_str(&format!(" -filter_complex {} -map 0:v -map [aout] -c:a aac -b:a 192k", shell_str(&f)));
+            }
+            c.push_str(&format!(
+                " -c:v libx264 -preset faster -crf 16 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -t {} -movflags +faststart -y {}",
+                s.duration, shell_str(&out)
+            ));
+            println!("{}", c);
+        }
+        _ => fail(&format!("unknown command `{}`; try `af help`", cmd)),
+    }
+}
+
+fn threads_default() -> usize {
+    match std::thread::available_parallelism() {
+        Ok(n) => n.get(),
+        Err(_) => 4,
+    }
+}
+
+fn render(s: &Scene, args: &Vec<String>) {
+    let (mut from, mut to) = (0u32, s.frames());
+    let mut threads = threads_default();
+    let mut i = 3;
+    while i < args.len() {
+        let v = arg_f64(args, i + 1, &args[i]);
+        match args[i].as_str() {
+            "--from" => from = (v * s.fps as f64).round().max(0.0) as u32,
+            "--to" => to = ((v * s.fps as f64).round() as u32).min(s.frames()),
+            "--threads" => threads = (v as usize).max(1),
+            _ => fail(&format!("unknown option `{}`", args[i])),
+        }
+        i += 2;
+    }
+    let mut canvases: Vec<(Canvas, Vec<f32>, Vec<u8>)> = Vec::new();
+    while canvases.len() < threads {
+        canvases.push((Canvas::new(s.width, s.height), Vec::new(), Vec::new()));
+    }
+    let mut stdout = std::io::stdout();
+    let mut f = from;
+    while f < to {
+        let batch = ((to - f) as usize).min(threads);
+        std::thread::scope(|sc| {
+            let mut hs = Vec::new();
+            for (j, slot) in canvases.iter_mut().enumerate() {
+                if j >= batch {
+                    break;
+                }
+                let idx = f + j as u32;
+                hs.push(sc.spawn(move || {
+                    frame(s, &mut slot.0, &mut slot.1, idx);
+                    slot.0.write_bytes(&mut slot.2, s.gray, idx);
+                }));
+            }
+            for h in hs {
+                h.join().unwrap();
+            }
+        });
+        for slot in canvases.iter().take(batch) {
+            if stdout.write_all(&slot.2).is_err() {
+                return; // the reader went away
+            }
+        }
+        f += batch as u32;
+    }
+    let _ = stdout.flush();
+}
+
+/// A grid of downscaled frames across the whole video, for reviewing a cut
+/// in one image.
+fn sheet(s: &Scene, args: &Vec<String>) {
+    let out = args.get(3).cloned().unwrap_or(String::from("sheet.png"));
+    let n = match args.get(4) {
+        Some(_) => arg_f64(args, 4, "N").max(1.0) as usize,
+        None => 16,
+    };
+    let cols = ((n as f64).sqrt().ceil() as usize).max(1);
+    let rows = (n + cols - 1) / cols;
+    let k = ((s.width / 480).max(1)) as usize;
+    let (tw, th) = (s.width / k, s.height / k);
+    let (sw, sh) = (cols * tw + (cols + 1) * 4, rows * th + (rows + 1) * 4);
+    let ch = if s.gray { 1 } else { 3 };
+    let mut img = vec![40u8; sw * sh * ch];
+    let mut c = Canvas::new(s.width, s.height);
+    let mut acc: Vec<f32> = Vec::new();
+    let mut bytes: Vec<u8> = Vec::new();
+    let total = s.frames().max(1);
+    let mut i = 0;
+    while i < n {
+        let idx = ((i as f64 + 0.5) / n as f64 * total as f64) as u32;
+        frame(s, &mut c, &mut acc, idx.min(total - 1));
+        c.write_bytes(&mut bytes, s.gray, idx);
+        let (ox, oy) = (4 + (i % cols) * (tw + 4), 4 + (i / cols) * (th + 4));
+        let mut y = 0;
+        while y < th {
+            let mut x = 0;
+            while x < tw {
+                let mut q = 0;
+                while q < ch {
+                    let mut sum = 0u32;
+                    let mut dy = 0;
+                    while dy < k {
+                        let mut dx = 0;
+                        while dx < k {
+                            sum += bytes[((y * k + dy) * s.width + x * k + dx) * ch + q] as u32;
+                            dx += 1;
+                        }
+                        dy += 1;
+                    }
+                    img[((oy + y) * sw + ox + x) * ch + q] = (sum / (k * k) as u32) as u8;
+                    q += 1;
+                }
+                x += 1;
+            }
+            y += 1;
+        }
+        i += 1;
+    }
+    if std::fs::write(&out, png::encode(sw, sh, ch, &img)).is_err() {
+        fail(&format!("can't write {}", out));
+    }
+    println!("{{\"ok\":true,\"file\":{},\"frames\":{}}}", json_str(&out), n);
+}
