@@ -292,10 +292,44 @@ pub fn parse(src: &str, dir: &str) -> Result<Scene, String> {
         audio: Vec::new(),
     };
     let mut groups: Vec<usize> = Vec::new();
+    parse_into(&mut s, &mut groups, src, dir, 0)?;
+    let dur = s.duration;
+    for n in s.nodes.iter_mut() {
+        if n.base[TO] >= 1e9 {
+            n.base[TO] = dur;
+        }
+    }
+    Ok(s)
+}
+
+/// Parse lines into `s`. `include FILE` splices another scene file in place,
+/// indented to where the include line sits.
+fn parse_into(s: &mut Scene, groups: &mut Vec<usize>, src: &str, dir: &str, depth: u32) -> Result<(), String> {
     let mut ln = 0;
     for raw in src.lines() {
         ln += 1;
-        let r = parse_line(&mut s, &mut groups, raw, dir);
+        let trimmed = raw.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("include ") {
+            if depth > 8 {
+                return Err(format!("line {}: includes nest too deeply", ln));
+            }
+            let pad = &raw[..raw.len() - trimmed.len()];
+            let p = path_in(dir, rest.trim());
+            let sub = std::fs::read_to_string(&p).map_err(|_| format!("line {}: can't read `{}`", ln, p))?;
+            let mut shifted = String::new();
+            for l in sub.lines() {
+                shifted.push_str(pad);
+                shifted.push_str(l);
+                shifted.push('\n');
+            }
+            let subdir = match p.rfind('/') {
+                Some(i) => String::from(&p[..i]),
+                None => String::new(),
+            };
+            parse_into(s, groups, &shifted, &subdir, depth + 1).map_err(|e| format!("{} (in {})", e, p))?;
+            continue;
+        }
+        let r = parse_line(s, groups, raw, dir);
         if let Err(e) = r {
             return Err(format!("line {}: {}", ln, e));
         }
@@ -305,13 +339,7 @@ pub fn parse(src: &str, dir: &str) -> Result<Scene, String> {
             }
         }
     }
-    let dur = s.duration;
-    for n in s.nodes.iter_mut() {
-        if n.base[TO] >= 1e9 {
-            n.base[TO] = dur;
-        }
-    }
-    Ok(s)
+    Ok(())
 }
 
 fn path_in(dir: &str, p: &str) -> String {
