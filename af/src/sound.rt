@@ -1,0 +1,208 @@
+//! Synthesized sound effects, from the scene's `sfx` lines, as a 48 kHz mono WAV.
+//! Deterministic: the same scene always gives the same bytes.
+
+use crate::num::{self, fd};
+use crate::paint::hash;
+use crate::scene::{Scene, Sfx};
+
+const RATE: f64 = 48000.0;
+const TAU: f64 = 6.283185307179586;
+
+/// White noise in [-1, 1) at sample `i` of stream `salt`.
+fn noise(i: usize, salt: u32) -> f64 {
+    fd((hash((i as u32).wrapping_mul(2246822519) ^ salt) & 16777215) as usize) / 8388608.0 - 1.0
+}
+
+fn tanh(v: f64) -> f64 {
+    num::tanh(v)
+}
+
+/// A one-pole low-pass at `cut` Hz.
+#[derive(Clone, Copy)]
+struct Lowpass {
+    a: f64,
+    y: f64,
+}
+
+impl Lowpass {
+    fn new(cut: f64) -> Lowpass {
+        Lowpass { a: num::exp(-TAU * cut / RATE), y: 0.0 }
+    }
+    fn run(&mut self, x: f64) -> f64 {
+        self.y = (1.0 - self.a) * x + self.a * self.y;
+        self.y
+    }
+}
+
+fn add(out: &mut Vec<f64>, at: f64, i: usize, v: f64) {
+    if !(at >= 0.0 && at < 36000.0) {
+        return;
+    }
+    let k = num::cell(at * RATE, 1 << 40) + i;
+    if k < out.len() {
+        out[k] += v;
+    }
+}
+
+fn len_or(x: &Sfx, d: f64) -> f64 {
+    if x.len > 0.0 { x.len } else { d }
+}
+
+fn f_or(x: &Sfx, d: f64) -> f64 {
+    if x.f > 0.0 { x.f } else { d }
+}
+
+/// One sound into `out`, starting at `at`.
+fn voice(out: &mut Vec<f64>, x: &Sfx, at: f64, salt: u32) {
+    let g = x.gain;
+    if x.kind == 0 {
+        // boom: a pitch-dropping sine with a click, softly clipped.
+        let (len, f0) = (len_or(x, 1.6), f_or(x, 58.0));
+        let mut phase = 0.0;
+        let mut i = 0;
+        while (fd(i)) < len * RATE {
+            let t = fd(i) / RATE;
+            phase += TAU * (26.0 + (f0 - 26.0) * num::exp(-t * 9.0)) / RATE;
+            let v = num::sin(phase) * num::exp(-t * 2.6) + noise(i, salt) * num::exp(-t * 90.0) * 0.35;
+            add(out, at, i, tanh(v * 1.8) * 0.8 * g);
+            i += 1;
+        }
+    } else if x.kind == 1 || x.kind == 2 {
+        // hit: bright noise over a low thump. tick: a tiny bright click.
+        let tick = x.kind == 2;
+        let len = len_or(x, if tick { 0.03 } else { 0.35 });
+        let mut lp = Lowpass::new(if tick { 4000.0 } else { 2500.0 });
+        let mut i = 0;
+        while (fd(i)) < len * RATE {
+            let t = fd(i) / RATE;
+            let n = noise(i, salt);
+            let bright = n - lp.run(n);
+            let v = if tick {
+                bright * num::exp(-t * 260.0) * 0.5
+            } else {
+                bright * num::exp(-t * 22.0) * 0.9 + num::sin(TAU * 70.0 * t) * num::exp(-t * 14.0) * 0.7
+            };
+            add(out, at, i, v * g);
+            i += 1;
+        }
+    } else if x.kind == 3 {
+        // pluck: a decaying tone with its octave.
+        let (len, f) = (len_or(x, 0.9), f_or(x, 880.0));
+        let mut i = 0;
+        while (fd(i)) < len * RATE {
+            let t = fd(i) / RATE;
+            let v = (num::sin(TAU * f * t) + 0.3 * num::sin(TAU * 2.0 * f * t)) * num::exp(-t * 6.0) * 0.35;
+            add(out, at, i, v * g);
+            i += 1;
+        }
+    } else if x.kind == 4 {
+        // whoosh: filtered noise that swells and fades. f < 0 plays it backwards.
+        let len = len_or(x, 0.6);
+        let mut lp = Lowpass::new(1800.0);
+        let total = num::cell(len * RATE, 1 << 32);
+        let mut i = 0;
+        while i < total {
+            let p = fd(i) / fd(total);
+            let env = num::sin(3.141592653589793 * p);
+            let v = lp.run(noise(i, salt)) * env * env * 1.4;
+            let k = if x.f < 0.0 { total - 1 - i } else { i };
+            add(out, at, k, v * g);
+            i += 1;
+        }
+    } else if x.kind == 5 {
+        // rise: a sweep up three octaves under growing noise.
+        let len = len_or(x, 1.2);
+        let mut lp = Lowpass::new(1200.0);
+        let mut phase = 0.0;
+        let mut i = 0;
+        while (fd(i)) < len * RATE {
+            let p = fd(i) / (len * RATE);
+            phase += TAU * f_or(x, 120.0) * num::pow(8.0, p) / RATE;
+            let n = noise(i, salt);
+            let v = (0.25 * num::sin(phase) + 0.6 * (n - lp.run(n)) * p * p) * num::pow(p, 1.5);
+            add(out, at, i, v * g);
+            i += 1;
+        }
+    }
+}
+
+/// The scene's sound effects, mixed, as 16-bit samples peaking at 0.9.
+pub fn render(s: &Scene) -> Vec<i16> {
+    let total = num::cell(s.duration * RATE, 1 << 32);
+    let mut out = vec![0.0f64; total];
+    let mut k = 0;
+    while k < s.sfx.len() {
+        let x = s.sfx[k];
+        let salt = hash(k as u32 + 1);
+        if x.kind == 6 {
+            // typing: ticks every `len` seconds from `at` to `to`.
+            let step = len_or(&x, 0.055);
+            let mut t = x.at;
+            let mut i = 0u32;
+            while t < x.to && i < 100000 {
+                let jitter = noise(i as usize, salt) * 0.01;
+                let tick = Sfx { kind: 2, at: 0.0, gain: x.gain * (0.7 + 0.2 * noise(i as usize, salt ^ 1)), f: 0.0, len: 0.0, to: 0.0 };
+                voice(&mut out, &tick, t + jitter, hash(salt ^ i));
+                t += step;
+                i += 1;
+            }
+        } else if x.kind == 7 {
+            // bed: a low fifth that breathes, fading in and out with the film.
+            let end = if x.to > x.at { x.to } else { s.duration };
+            let mut i = num::cell(crate::ease::clamp(x.at, 0.0, s.duration) * RATE, 1 << 32);
+            while i < total && (fd(i)) < end * RATE {
+                let t = fd(i) / RATE;
+                let f = f_or(&x, 55.0);
+                let v = 0.06 * (num::sin(TAU * f * t) + 0.6 * num::sin(TAU * f * 1.4983 * t)) * (0.7 + 0.3 * num::sin(TAU * 0.5 * t));
+                let fade = crate::ease::clamp((t - x.at) / 1.5, 0.0, 1.0) * crate::ease::clamp((end - t) / 2.0, 0.0, 1.0);
+                out[i] += v * fade * x.gain;
+                i += 1;
+            }
+        } else {
+            voice(&mut out, &x, x.at, salt);
+        }
+        k += 1;
+    }
+    let mut peak = 0.000001;
+    let mut i = 0;
+    while i < total {
+        let a = if out[i] < 0.0 { -out[i] } else { out[i] };
+        if a > peak {
+            peak = a;
+        }
+        i += 1;
+    }
+    let scale = if peak > 0.9 { 0.9 / peak } else { 1.0 };
+    let mut pcm: Vec<i16> = Vec::new();
+    let mut i = 0;
+    while i < total {
+        let v = crate::ease::clamp(out[i] * scale, -1.0, 1.0) * 32767.0;
+        pcm.push(num::int(v) as i16);
+        i += 1;
+    }
+    pcm
+}
+
+/// A mono 16-bit WAV file.
+pub fn wav(pcm: &Vec<i16>) -> Vec<u8> {
+    let n = pcm.len() as u32 * 2;
+    let mut b: Vec<u8> = Vec::new();
+    b.extend_from_slice(b"RIFF");
+    b.extend_from_slice(&(36 + n).to_le_bytes());
+    b.extend_from_slice(b"WAVEfmt ");
+    b.extend_from_slice(&16u32.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&1u16.to_le_bytes());
+    b.extend_from_slice(&48000u32.to_le_bytes());
+    b.extend_from_slice(&96000u32.to_le_bytes());
+    b.extend_from_slice(&2u16.to_le_bytes());
+    b.extend_from_slice(&16u16.to_le_bytes());
+    b.extend_from_slice(b"data");
+    b.extend_from_slice(&n.to_le_bytes());
+    let mut i = 0;
+    while i < pcm.len() {
+        b.extend_from_slice(&pcm[i].to_le_bytes());
+        i += 1;
+    }
+    b
+}

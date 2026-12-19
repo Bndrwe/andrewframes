@@ -7,8 +7,42 @@ font black=../assets/fonts/InterDisplay-Black.ttf
 font med=../assets/fonts/InterDisplay-Medium.ttf
 font light=../assets/fonts/InterDisplay-Light.ttf
 
-# Sound: synthesized design (sound/gen.py) under a Caramel-2 voiceover (voice/script.json).
-audio sound/sfx.wav at=0 volume=0.55
+# Sound: af synthesizes these sfx lines; the voice is Caramel-2 (voice/script.json).
+sfx bed gain=0.2
+sfx pluck at=0.25 f=1046 gain=0.16
+sfx whoosh at=0.9 len=0.5 gain=0.072
+sfx boom at=3.2 len=1.2 gain=0.12
+sfx whoosh at=5.0 len=0.55 f=-1 gain=0.1
+sfx hit at=5.55 len=0.5 gain=0.18
+sfx boom at=5.55 len=1.4 gain=0.14
+sfx boom at=5.9 len=1.0 f=64 gain=0.16
+sfx hit at=6.6 gain=0.18
+sfx hit at=6.78 gain=0.14
+sfx hit at=6.95 gain=0.18
+sfx hit at=7.12 gain=0.14
+sfx boom at=7.3 len=2.2 f=52 gain=0.2
+sfx whoosh at=8.45 len=0.4 gain=0.1
+sfx whoosh at=9.05 len=0.7 f=-1 gain=0.06
+sfx typing at=9.9 to=11.4 gain=0.14
+sfx pluck at=11.95 f=784 gain=0.18
+sfx boom at=11.95 len=0.8 f=70 gain=0.1
+sfx whoosh at=14.45 len=0.4 f=-1 gain=0.12
+sfx boom at=14.6 len=1.6 f=60 gain=0.18
+sfx hit at=14.6 len=0.5 gain=0.12
+sfx whoosh at=16.9 len=0.8 gain=0.08
+sfx pluck at=17.6 f=659 gain=0.12
+sfx boom at=19.2 len=1.0 f=66 gain=0.1
+sfx typing at=19.5 to=19.9 gain=0.14
+sfx typing at=20.3 to=20.8 gain=0.14
+sfx typing at=20.9 to=21.4 gain=0.14
+sfx boom at=22.0 len=1.8 f=50 gain=0.2
+sfx hit at=22.0 len=0.4 gain=0.12
+sfx rise at=22.9 len=1.2 gain=0.14
+sfx boom at=24.1 len=2.4 f=48 gain=0.22
+sfx hit at=24.1 len=0.7 gain=0.16
+sfx hit at=25.6 len=0.4 gain=0.12
+sfx pluck at=26.8 f=1046 len=1.6 gain=0.18
+sfx pluck at=26.8 f=1568 len=1.6 gain=0.08
 audio voice/00.wav at=0.8
 audio voice/01.wav at=3.4
 audio voice/02a.wav at=5.75
@@ -52,7 +86,7 @@ group
   ring x=960 y=540 r=60 width=2 from=5.5 to=5.9 fill=0.8
     r 5.5:20 5.9:420 outexpo
     opacity 5.5:1 5.9:0
-  include fx/burst-browser.af
+  burst x=960 y=540 from=5.55 to=6.6 n=48 reach=620 life=0.9 r=6
 
   # 3 ── "Or a framework. Or over a hundred megabytes." 5.9 – 9.6
   text "No framework." font=black size=190 tracking=-0.045 x=960 y=540 from=5.9 to=6.6
@@ -127,22 +161,22 @@ group
       draw 14.6:0 15.0:1 outexpo
     line x=-200 y=780 x2=2200 y2=780 width=2 fill=0.4 draw=0
       draw 14.7:0 15.1:1 outexpo
-    text "Faster." font=black size=250 tracking=-0.05 x=960 y=430
+    text "100% Rattle." font=black size=210 tracking=-0.05 x=960 y=430
       x 14.6:1700 15.05:960 snap
       opacity 14.6:0 14.8:1
-    include fx/speed.af
-    text "HyperFrames" font=med size=30 align=left x=420 y=640 fill=0.55
+    rays x=960 y=430 from=14.6 to=16.9 n=72 inner=380 outer=700 len=900 width=4.5
+    text "af/src" font=med size=30 align=left x=420 y=640 fill=0.55
       opacity 15.1:0 15.3:1
-    rect x=1110 y=640 w=700 h=22 radius=11 fill=0.35 reveal=0
-      reveal 15.1:0 15.9:1 linear
-    text "15.3 s" font=med size=30 align=left x=1490 y=640 fill=0.55
-      opacity 15.85:0 15.95:1
-    text "andrewframes" font=med size=30 align=left x=420 y=700
+    rect x=960 y=640 w=500 h=2 fill=0.35 reveal=0
+      reveal 15.1:0 15.6:1 outcubic
+    text "3,235 lines of .rt" font=med size=30 align=right x=1500 y=640
+      opacity 15.4:0 15.6:1
+    text "built by" font=med size=30 align=left x=420 y=700 fill=0.55
       opacity 15.2:0 15.4:1
-    rect x=1110 y=700 w=700 h=22 radius=11 fill=1 reveal=0
-      reveal 15.2:0 15.7:0.67 linear
-    text "10.2 s" font=med size=30 align=left x=1490 y=700
-      opacity 15.65:0 15.75:1
+    rect x=960 y=700 w=500 h=2 fill=0.35 reveal=0
+      reveal 15.2:0 15.7:1 outcubic
+    text "Rattle's own compiler" font=med size=30 align=right x=1500 y=700
+      opacity 15.5:0 15.7:1
 
   # 7 ── "It weighs almost nothing." ────────────────── 16.9 – 19.2
   group from=16.9 to=19.2
@@ -156,7 +190,7 @@ group
     text "Lighter." font=black size=150 tracking=-0.045 align=left x=1190 y=430
       opacity 17.6:0 17.8:1
       x 17.6:1260 18.0:1190 snap
-    text "560 KB" font=bold size=44 align=left x=1236 y=610
+    text "2.8 MB" font=bold size=44 align=left x=1236 y=610
       opacity 17.9:0 18.1:1
     text "andrewframes, one binary" font=med size=24 align=left x=1236 y=660 fill=0.5
       opacity 18.0:0 18.2:1
@@ -173,7 +207,7 @@ group
     text "agent" font=med size=24 align=left x=370 y=320 fill=0.45
     text "› af check launch.af" font=med size=40 align=left x=370 y=400 reveal=0
       reveal 19.5:0 19.9:1 linear
-    text "{\"ok\":true,\"elements\":118}" font=med size=40 align=left x=370 y=460 fill=0.55
+    text "{\"ok\":true,\"elements\":77}" font=med size=40 align=left x=370 y=460 fill=0.55
       opacity 20.0:0 20.05:1
     text "› af still launch.af 3.5 frame.png" font=med size=40 align=left x=370 y=540 reveal=0
       reveal 20.3:0 20.8:1 linear
@@ -204,6 +238,6 @@ group
     y 26.0:540 26.8:579 snap
     scale 25.6:3 26.0:1 snap
     opacity 29.3:1 30:0
-  include fx/burst-logo.af
+  burst x=1290 y=579 from=26.8 to=27.8 n=36 reach=260 life=0.8 r=4
   text "Motion graphics in Rattle. Small enough for agents." font=med size=34 x=960 y=700 from=27.0 to=30 fill=0.55
     opacity 27.0:0 27.5:1 29.3:1 30:0

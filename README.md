@@ -1,10 +1,11 @@
 # andrewframes
 
-Motion graphics from a text file, rendered by one small native program written in [Rattle](https://github.com/anthropics/rattle).
+Motion graphics from a text file, rendered by one 2.8 MB program written entirely in [Rattle](https://github.com/anthropics/rattle) and compiled by Rattle's own toolchain.
 
 ```
 video 1920x1080 fps=30 duration=4 gray
 font bold=assets/fonts/InterDisplay-Bold.ttf
+sfx boom at=0.4
 
 text "Big ideas." font=bold size=180 x=960 y=540
   opacity 0:0 0.4:1 snap
@@ -21,68 +22,68 @@ af render hello.af | sh -c "$(af ffmpeg hello.af hello.mp4)"
 
 ## Why
 
-[HyperFrames](https://github.com/heygen-com/hyperframes) renders video by loading HTML and GSAP into headless Chrome, screenshotting every frame and piping them to ffmpeg. It works, and it carries a browser, Node and 75 npm packages to draw rectangles.
+[HyperFrames](https://github.com/heygen-com/hyperframes) renders video by loading HTML and GSAP into headless Chrome, screenshotting every frame and piping them to ffmpeg. It carries a browser, Node and 75 npm packages to draw rectangles.
 
-andrewframes draws the frames itself: a scanline rasterizer with exact area coverage, a TrueType parser, gradients, blur, masks, blend modes, motion blur and grain, in about 2,700 lines with no dependencies. It writes raw frames to a pipe and lets ffmpeg do what ffmpeg is good at.
+andrewframes draws the frames itself: a scanline rasterizer with exact area coverage, a TrueType parser, gradients, blur, masks, motion blur, grain, particles, speed lines and a sound synthesizer, in 3,235 lines of Rattle with no dependencies. It writes raw frames to a pipe and lets ffmpeg encode.
 
-It is built for agents. A scene is a flat text file with one element per line, so an agent can write it in one pass and edit it with a line diff. Every command is a single call that returns JSON or a PNG to look at, and errors name the line. The full format fits in [AGENTS.md](AGENTS.md).
+It is built for agents. A scene is a flat text file with one element per line, so an agent writes it in one pass and edits it with a line diff. Every command is a single call that returns JSON or a PNG to look at, and errors name the line. The whole format fits in [AGENTS.md](AGENTS.md).
 
 ## Numbers
 
-Same 8 s 1080p30 scene in both (64 staggered tiles, a counter, a title, a rotating gradient): [`bench/hyperframes`](bench/hyperframes) and [`bench/andrewframes/bench.af`](bench/andrewframes/bench.af). Both encode with x264 `-preset faster -crf 16`. Run it yourself with `bench/run.sh`.
+Same 8 s 1080p30 scene in both (64 staggered tiles, a counter, a title, a rotating full-frame gradient): [`bench/hyperframes`](bench/hyperframes) and [`bench/andrewframes/bench.af`](bench/andrewframes/bench.af). Both encode with x264 `-preset faster -crf 16`. `bench/run.sh` runs it.
 
 | | HyperFrames 0.10.49 | andrewframes |
 |---|---|---|
-| render to MP4, 240 frames | 15.3 s | **10.2 s** |
-| of which drawing frames | not separable | 4.7 s |
-| install | 114 MB of npm packages (75), plus Chrome (296 MB headless shell) | **0.56 MB**, one binary |
+| install | 114 MB of npm packages (75), plus Chrome (296 MB headless shell) | **2.8 MB**, one binary |
 | runtime | Node, headless Chrome, GSAP | none |
-| scene source | 3.1 KB HTML (loops) + 73 KB GSAP | 16.7 KB text (each of the 64 tiles written out by `bench/make-bench-scene.py`) |
+| scene the agent writes | 3.1 KB HTML (+ 73 KB GSAP) | **1.0 KB** text |
+| render to MP4, 240 frames | **12.4 s** | 77.6 s |
 
-Best of 3 runs on a 4 core cloud VM, with one core taken by another job during both runs, so treat the ratio as the result rather than the absolute times. HyperFrames ran on its fastest path (chrome-headless-shell with `beginFrame`). With andrewframes, x264 is now the bottleneck: the renderer draws 240 frames in 4.7 s and ffmpeg spends the rest encoding.
+Best of runs on an idle 4 core cloud VM. HyperFrames ran on its fastest path (chrome-headless-shell with `beginFrame`).
+
+andrewframes is slower, and here is why. The binary comes from Rattle's stage0 compiler, the small verified backend that bootstraps Rattle. It keeps every local in memory and inlines nothing, by design. Rattle's O3 compiler should make it much faster, but bootstrapping that takes four to six hours on a 12 core, 32 GB machine, and it has not been built here.
 
 The frame at 3 s from each, HyperFrames on the left, andrewframes on the right:
 
 ![HyperFrames vs andrewframes](bench/compare.png)
 
-## What is and isn't proved
+## 100% Rattle
 
-Rattle can prove memory safety and that a program's arithmetic doesn't overflow. andrewframes is written in Rattle's Rust dialect so it can be built that way, but:
+Every source file is plain Rattle (`.rt`, no Rust dialect), and `tools/build.sh` compiles it with Rattle's `reference/stage0/stage0.sh`, which needs only AnTT, Bash and the GNU tools. No rustc, no Cargo, no C.
 
-- **The current binary is not built by Rattle.** Rattle has no prebuilt compiler; bootstrapping one takes four to six hours on 12 cores and 32 GiB. This was attempted on a 4 core, 15 GiB VM and did not finish (the VM restarted during stage 1, and the bootstrap starts over each time). The binary measured above comes from `tools/dev-build.sh`, which compiles the same `.rt` sources with rustc.
-- `tools/build.sh` builds with `rattle build --unproved`, which checks types and borrows but no proofs. It has not been run yet.
-- Nothing here has been proved. Indexing and arithmetic are written so that a proved build is possible (no `unsafe`, no foreign code, no allocator tricks), but no proof obligations have been discharged.
+stage0's backend compiles float add, subtract, multiply, divide and compare, and nothing else on floats. So `af/src/num.rt` builds the rest from those: integer and float conversion through the 2^52 bit trick, floor, square root by Newton's method, sin, cos, exp, ln and pow as series, and a decimal parser and printer. The build reports 0 uncompiled functions.
+
+What is and isn't proved: the build is `--unproved`. Rattle's backend theorem covers the MIR to x86 step, but no contracts are proved for af itself, and the front end is trusted. Indexing and arithmetic are written so a proved build is possible (no `unsafe`, no foreign code, every float clamped before it becomes an index), but no proof obligations have been discharged.
 
 ## Layout
 
 ```
-af/src/       the renderer (.rt is Rattle)
-  main.rt     CLI: check, info, still, sheet, render, ffmpeg
+af/src/       the renderer, all Rattle
+  main.rt     CLI: check, info, still, sheet, render, sound, ffmpeg
   scene.rt    .af parser and the per-frame scene graph
-  canvas.rt   rasterizer, paints, blend modes, layers, blur, grain, dither
-  geom.rt     paths, transforms, flattening
-  font.rt     TrueType glyf outlines and layout
+  paint.rt    paths, transforms, rasterizer, paints, layers, blur, grain, dither
+  font.rt     TrueType outlines and layout
   ease.rt     easing curves and keyframes
+  sound.rt    the sfx synthesizer and WAV writer
+  num.rt      float math from + - * / alone
   png.rt      PNG writer
-launch/       the launch film (launch.af), its voiceover and generated fx layers
+launch/       the launch film (launch.af) and its voiceover
 bench/        the benchmark scene in both formats and run.sh
 assets/fonts/ Inter Display (SIL OFL)
-tools/        build scripts
+tools/        build.sh
 ```
 
 ## Building
 
-With a Rattle toolchain (see its README for the bootstrap):
-
 ```sh
-tools/build.sh /path/to/rattle     # rattle build --unproved, writes build/af
+tools/build.sh /path/to/rattle     # writes build/af
 ```
 
-While a Rattle compiler isn't available, `tools/dev-build.sh` compiles the same sources with rustc, since the Rust dialect is source compatible. That binary is a development stopgap, not the Rattle build, and none of Rattle's guarantees apply to it.
+`/path/to/rattle` is a clone of github.com/anthropics/rattle with `antt` built (`cargo build --release` in `antt/`). The first build compiles Rattle's core and std too: about half an hour on 4 cores and 17 GB of memory (swap counts). Later builds keep that work in `build/stage0-work/` and redo only af's own steps, about 4 minutes.
 
 ## The launch film
 
-[Watch it](docs/launch.mp4). `launch/launch.af` is the 30 second launch film, black and white, made entirely with af. The voiceover is [Caramel-2](https://cloudy.so/caramel) running on CPU (`launch/voice/gen.py`, lines in `launch/voice/script.json`). The sound design is synthesized by `launch/sound/gen.py`. It renders, with 8x motion blur, in 2 min 19 s on 4 cores. Particles and speed lines come from `launch/fx/gen.py` and are pulled in with `include`.
+[Watch it](docs/launch.mp4). `launch/launch.af` is the 30 second launch film, black and white, made entirely with af, sound effects included. The voiceover is [Caramel-2](https://cloudy.so/caramel), lines in `launch/voice/script.json`.
 
 ```sh
 af render launch/launch.af | sh -c "$(af ffmpeg launch/launch.af launch.mp4)"

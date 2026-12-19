@@ -20,6 +20,7 @@ One element per line. Keyframe tracks sit on the lines indented under it. Times 
 ```
 video 1920x1080 fps=30 duration=8 gray motionblur=4 grain=0.03 vignette=0.25
 font bold=fonts/InterDisplay-Bold.ttf
+sfx boom at=0.4
 
 text "Big ideas." font=bold size=180 x=960 y=540 from=0 to=4
   opacity 0:0 0.4:1 snap
@@ -34,8 +35,9 @@ circle x=960 y=700 r=13
 |---|---|
 | `video WxH fps=30 duration=S` | required, first. Options: `gray` (one channel, smaller pipe), `motionblur=N` (subframes per frame), `shutter=0.5`, `grain=0.03`, `vignette=0.25`, `bg=#000` |
 | `font NAME=path.ttf` | TrueType font. Paths are relative to the scene file. The first font is the default |
-| `audio path.wav at=S volume=1` | mixed in by the command `af ffmpeg` prints |
-| `include path.af` | splices another file here, indented to where the `include` sits. Use it for generated layers (particles, grids) |
+| `audio path.wav at=S volume=1` | a sound file, mixed in by the command `af ffmpeg` prints |
+| `sfx KIND at=S gain=1 f= len= to=` | a sound af makes itself (see Sound) |
+| `include path.af` | splices another file here, indented to where the `include` sits |
 
 ## Elements
 
@@ -46,21 +48,33 @@ circle x=960 y=700 r=13
 | `circle` | disc at (x, y) | `r stroke` |
 | `ring` | arc band, 0 deg is up, clockwise | `r width angle sweep` |
 | `line` | from (x, y) to (x2, y2) | `width draw` (0..1, how much is drawn) |
-| `group` | its indented children, transformed together | `x y scale rotate opacity blur px py blend=` |
+| `group` | its indented children, transformed together | `x y scale rotate opacity blur px py` |
+| `repeat` | its children `n` times on a grid | `n cols dx dy dt` |
+| `burst` | `n` particles thrown out from (x, y) at `from` | `n reach life r value` (seed) |
+| `rays` | `n` speed lines around (x, y), out at `from`, gone by `to` | `n inner outer len width value` (seed) |
 
 Every element takes `from=` and `to=` (visible window, seconds). Children of a group use absolute coordinates: the group's `x`/`y` are offsets, and it scales and rotates around `px py` (default: the video center).
+
+### repeat
+
+```
+repeat n=64 cols=8 dx=104 dy=104 dt=0.03
+  rect x=596 y=176 w=84 h=84 radius=18
+    scale 0.2:0 0.7:1 outback
+```
+
+Copy `k` sits at `(k % cols) * dx, (k / cols) * dy` from the first and runs its tracks `k * dt` seconds later. A track can set its own delay with `dt=` after its keys (`y 0:0 1:40 inout dt=0.02`). One `repeat` replaces a generated file of 64 elements.
 
 ## Properties
 
 Any of these can be set once (`size=120`) or animated (a track line):
 
-`x y x2 y2 w h r width size scale sx sy rotate opacity blur tracking radius sweep angle draw stagger rise ldur lstart reveal fill from to align stroke px py value`
+`x y x2 y2 w h r width size scale rotate opacity blur tracking radius sweep angle draw stagger rise ldur lstart reveal fill from to align stroke px py value n cols dx dy dt reach life inner outer len`
 
-Defaults: `w=h=100 r=50 width=4 size=100 scale=sx=sy=1 opacity=1 sweep=360 draw=1 reveal=1 fill=1 align=0.5 ldur=0.6`, everything else 0.
+Defaults: `w=h=100 r=50 width=4 size=100 scale=1 opacity=1 sweep=360 draw=1 reveal=1 fill=1 align=0.5 ldur=0.6`, everything else 0.
 
 - `fill` is a gray level 0..1, or `fill=#rrggbb` for color (drop `gray` from `video` then).
 - `grad=linear,#a,#b[,angle]` or `grad=radial,#a,#b,radius[,cx,cy]` paints a gradient.
-- `blend=normal|add|multiply|difference`.
 - `align=left|center|right|num` (num aligns digits so counters don't jitter).
 - `stroke=W` outlines a rect or circle instead of filling it.
 - `reveal` 0..1 wipes text or a rect in from the left.
@@ -70,7 +84,7 @@ Defaults: `w=h=100 r=50 width=4 size=100 scale=sx=sy=1 opacity=1 sweep=360 draw=
 ## Tracks
 
 ```
-PROP t:v t:v ... [EASE]
+PROP t:v t:v ... [EASE] [dt=S]
 ```
 
 `scale 0:0 0.4:1.1 0.6:1 outback` holds the first value before the first key and the last after the last. One ease per track, applied to each segment.
@@ -83,9 +97,26 @@ GSAP names map like this: `power1` is quad, `power2` is cubic, `power3` is quart
 
 On text, `stagger=0.03 rise=40` brings letters in one by one, each rising 40 px over `ldur` seconds, starting at `lstart` (default: `from`). `lease=EASE` sets their ease.
 
+## Sound
+
+`sfx` lines are synthesized by af at 48 kHz, so a film needs no sound files. `af sound scene.af out.wav` writes them alone; `af ffmpeg` writes them next to the video and mixes them with the `audio` lines.
+
+| kind | sound | knobs (default) |
+|---|---|---|
+| `boom` | sub drop with a click | `f` start pitch (58), `len` (1.6) |
+| `hit` | bright noise over a thump | `len` (0.35) |
+| `tick` | tiny click | `len` (0.03) |
+| `pluck` | decaying tone and its octave | `f` (880), `len` (0.9) |
+| `whoosh` | swelling filtered noise; `f=-1` plays it backwards | `len` (0.6) |
+| `rise` | sweep up three octaves under growing noise | `f` (120), `len` (1.2) |
+| `typing` | ticks every `len` seconds from `at` to `to` | `len` (0.055), `to` |
+| `bed` | a low fifth from `at` to `to` (default: the end), fading in and out | `f` (55) |
+
+`gain` scales each. The mix is only turned down if it would clip.
+
 ## Tips that save a render
 
 - Use `af sheet` before `af render`. A 30 s film sheets in seconds.
 - Motion blur multiplies render time by `motionblur`. Keep it at 1 while iterating.
 - Big blurred layers are the slowest thing. Fade them out instead of leaving them at opacity 0.
-- Generate repetitive layers with a script and `include` them. See `launch/fx/gen.py`.
+- Reach for `repeat`, `burst` and `rays` before writing elements out by hand.
