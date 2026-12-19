@@ -39,12 +39,13 @@ Same 8 s 1080p30 scene in both (64 staggered tiles, a counter, a title, a rotati
 | scene the agent writes | 3.1 KB HTML (+ 73 KB GSAP) | **1.0 KB** text |
 | render to MP4, 240 frames | **12.4 s** | 46.1 s (was 77.6 s) |
 | check a scene | 0.45 s | **0.06 s** |
+| one preview frame (`still` / `snapshot`) | 2.2 s | **1.9 s** |
 
 Best of runs on an idle 4 core cloud VM. HyperFrames ran on its fastest path (chrome-headless-shell with `beginFrame`).
 
 andrewframes still renders slower, and here is why. The binary comes from Rattle's stage0 compiler, the small verified backend that bootstraps Rattle. It keeps every local in memory and inlines nothing, by design, so each pixel costs about 300 ns where optimized code needs a few.
 
-The renderer is written around that. Layers visit only the pixels they drew; a radial gradient takes one square root every 16 pixels and interpolates between; frames convert to bytes with one bit split a pixel and block-copy plain background rows; buffers are built and cleared with bulk copies; and writing to ffmpeg overlaps rendering. Together that took the benchmark from 77.6 s to 46.1 s and a blank 1080p second from 6.6 s to 0.9 s, with output unchanged to within dither.
+The renderer is written around that. Layers visit only the pixels they drew; a radial gradient takes one square root every 16 pixels and interpolates between; frames convert to bytes with one bit split a pixel and block-copy plain background rows; buffers are built and cleared with bulk copies; writing to ffmpeg overlaps rendering; and `sheet` renders its frames on every core (24 frames: 26.9 s to 9.6 s). Together that took the benchmark from 77.6 s to 46.1 s and a blank 1080p second from 6.6 s to 0.9 s, with output unchanged to within dither.
 
 The rest needs Rattle's optimizing compiler. Its bootstrap (four to six hours on 12 cores and 32 GB) is running on this 4 core machine; once it finishes, af is rebuilt with it and the table updated.
 
