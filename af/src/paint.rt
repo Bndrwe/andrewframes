@@ -512,6 +512,69 @@ impl Canvas {
         let (w, acc, px) = (self.w, &mut self.acc[..], &mut self.px[..]);
         let (r0, g0, b0) = (c0.r, c0.g, c0.b);
         let (dr, dg, db) = (c1.r - c0.r, c1.g - c0.g, c1.b - c0.b);
+        if kind == 2 {
+            // Radial, in its own loop so no pixel tests the paint's kind.
+            let mut row = 0;
+            let mut yy = fl(y0) + 0.5;
+            while row < bh {
+                let a0 = row * stride;
+                let mut p = ((y0 + row) * w + x0) * 4;
+                let mut s = 0.0f32;
+                let mut xx = fl(x0) + 0.5;
+                let ry = (yy - ay) * (yy - ay);
+                let mut e1 = xx - ax;
+                let mut d1 = root(e1 * e1 + ry);
+                let (mut d, mut step, mut near, mut next) = (0.0f32, 0.0f32, false, 0);
+                let mut col = 0;
+                while col < bw {
+                    if col == next {
+                        d = d1;
+                        e1 += 16.0;
+                        d1 = root(e1 * e1 + ry);
+                        near = d < 32.0 || d1 < 32.0;
+                        step = (d1 - d) * 0.0625;
+                        next = col + 16;
+                    } else if near {
+                        d = root((xx - ax) * (xx - ax) + ry);
+                    } else {
+                        d += step;
+                    }
+                    let e = acc[a0 + col];
+                    if e != 0.0 {
+                        s += e;
+                        acc[a0 + col] = 0.0;
+                    }
+                    let cov = if s < 0.0 { -s } else { s };
+                    if cov > 0.0005 {
+                        let t = d * inv;
+                        let t = if t > 1.0 { 1.0 } else { t };
+                        let (r, g, b) = (r0 + dr * t, g0 + dg * t, b0 + db * t);
+                        let a = (if cov > 1.0 { 1.0 } else { cov }) * op;
+                        if a > 0.99999 {
+                            px[p] = r;
+                            px[p + 1] = g;
+                            px[p + 2] = b;
+                            px[p + 3] = 1.0;
+                        } else {
+                            let k = 1.0 - a;
+                            px[p] = r * a + px[p] * k;
+                            px[p + 1] = g * a + px[p + 1] * k;
+                            px[p + 2] = b * a + px[p + 2] * k;
+                            px[p + 3] = a + px[p + 3] * k;
+                        }
+                    }
+                    p += 4;
+                    xx += 1.0;
+                    col += 1;
+                }
+                acc[a0 + bw] = 0.0;
+                acc[a0 + bw + 1] = 0.0;
+                acc[a0 + bw + 2] = 0.0;
+                yy += 1.0;
+                row += 1;
+            }
+            return;
+        }
         let mut row = 0;
         let mut yy = fl(y0) + 0.5;
         while row < bh {
