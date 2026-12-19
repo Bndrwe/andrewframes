@@ -1,0 +1,103 @@
+# Optimization report on one US Letter page (8.5 x 11 in at 300 dpi). Render: af still stats.af 0 stats.png
+video 2550x3300 fps=1 duration=1 gray bg=#fff
+font serif=fonts/LiberationSerif-Regular.ttf
+font bold=fonts/LiberationSerif-Bold.ttf
+font italic=fonts/LiberationSerif-Italic.ttf
+
+text "Making andrewframes Faster" font=bold size=76 x=1275.0 y=190.0 fill=0
+text "Optimization report, same 8 s 1080p30 benchmark scene, December 2026" font=italic size=44 x=1275.0 y=280.0 fill=0.25
+line x=820.0 y=420.0 x2=820.0 y2=980.0 width=3 fill=0
+line x=820.0 y=980.0 x2=2250.0 y2=980.0 width=3 fill=0
+text "0" font=serif size=40 x=820.0 y=1035.0 fill=0
+line x=1177.5 y=420.0 x2=1177.5 y2=980.0 width=1.5 fill=0.85
+text "20" font=serif size=40 x=1177.5 y=1035.0 fill=0
+line x=1535.0 y=420.0 x2=1535.0 y2=980.0 width=1.5 fill=0.85
+text "40" font=serif size=40 x=1535.0 y=1035.0 fill=0
+line x=1892.5 y=420.0 x2=1892.5 y2=980.0 width=1.5 fill=0.85
+text "60" font=serif size=40 x=1892.5 y=1035.0 fill=0
+line x=2250.0 y=420.0 x2=2250.0 y2=980.0 width=1.5 fill=0.85
+text "80" font=serif size=40 x=2250.0 y=1035.0 fill=0
+text "Seconds to render 240 frames to MP4 (lower is better)" font=serif size=46 x=1535.0 y=1110.0 fill=0
+text "andrewframes, before" font=serif size=46 align=right x=790.0 y=520.0 fill=0
+rect x=1513.5 y=520.0 w=1387.1 h=90 fill=0
+text "77.6" font=serif size=44 align=left x=2229.1 y=520.0 fill=0
+text "andrewframes, now" font=bold size=46 align=right x=790.0 y=695.0 fill=0
+rect x=1232.0 y=695.0 w=824.0 h=90 fill=0
+text "46.1" font=serif size=44 align=left x=1666.0 y=695.0 fill=0
+text "HyperFrames 0.10.49" font=serif size=46 align=right x=790.0 y=870.0 fill=0
+rect x=930.8 y=870.0 w=221.7 h=90 fill=0.82
+rect x=930.8 y=870.0 w=221.7 h=90 stroke=3 fill=0
+text "12.4" font=bold size=44 align=left x=1063.7 y=870.0 fill=0
+text "Figure 1. Render time to MP4, x264 -preset faster -crf 16, 4 cores. af went from 77.6 s to 46.1 s (1.7x faster);" font=serif size=40 align=left x=200.0 y=1210.0 fill=0
+text "HyperFrames is still 3.7x faster. Both af builds use Rattle's stage0 bootstrap compiler, which does not optimize." font=serif size=40 align=left x=200.0 y=1270.0 fill=0
+line x=400.0 y=1500.0 x2=400.0 y2=2060.0 width=3 fill=0
+line x=400.0 y=2060.0 x2=2350.0 y2=2060.0 width=3 fill=0
+line x=388.0 y=2060.0 x2=400.0 y2=2060.0 width=3 fill=0
+text "0" font=serif size=40 align=right x=375.0 y=2060.0 fill=0
+line x=388.0 y=1920.0 x2=400.0 y2=1920.0 width=3 fill=0
+line x=400.0 y=1920.0 x2=2350.0 y2=1920.0 width=1.5 fill=0.85
+text "20" font=serif size=40 align=right x=375.0 y=1920.0 fill=0
+line x=388.0 y=1780.0 x2=400.0 y2=1780.0 width=3 fill=0
+line x=400.0 y=1780.0 x2=2350.0 y2=1780.0 width=1.5 fill=0.85
+text "40" font=serif size=40 align=right x=375.0 y=1780.0 fill=0
+line x=388.0 y=1640.0 x2=400.0 y2=1640.0 width=3 fill=0
+line x=400.0 y=1640.0 x2=2350.0 y2=1640.0 width=1.5 fill=0.85
+text "60" font=serif size=40 align=right x=375.0 y=1640.0 fill=0
+line x=388.0 y=1500.0 x2=400.0 y2=1500.0 width=3 fill=0
+line x=400.0 y=1500.0 x2=2350.0 y2=1500.0 width=1.5 fill=0.85
+text "80" font=serif size=40 align=right x=375.0 y=1500.0 fill=0
+text "Seconds" font=serif size=44 x=400.0 y=1450.0 fill=0
+rect x=560 y=1800.3 w=200 h=519.4 fill=0.82
+rect x=560 y=1800.3 w=200 h=519.4 stroke=3 fill=0
+text "74.2" font=serif size=42 x=560.0 y=1500.6 fill=0
+text "Start" font=serif size=32 x=560.0 y=2115.0 fill=0
+rect x=950 y=1863.7 w=200 h=392.7 fill=0.82
+rect x=950 y=1863.7 w=200 h=392.7 stroke=3 fill=0
+text "56.1" font=serif size=42 x=950.0 y=1627.3 fill=0
+text "Smaller layers," font=serif size=32 x=950.0 y=2115.0 fill=0
+text "fewer roots, packed bytes" font=serif size=32 x=950.0 y=2157.0 fill=0
+rect x=1340 y=1881.2 w=200 h=357.7 fill=0.82
+rect x=1340 y=1881.2 w=200 h=357.7 stroke=3 fill=0
+text "51.1" font=serif size=42 x=1340.0 y=1662.3 fill=0
+text "Writes overlap" font=serif size=32 x=1340.0 y=2115.0 fill=0
+text "rendering" font=serif size=32 x=1340.0 y=2157.0 fill=0
+rect x=1730 y=1900.4 w=200 h=319.2 fill=0.82
+rect x=1730 y=1900.4 w=200 h=319.2 stroke=3 fill=0
+text "45.6" font=serif size=42 x=1730.0 y=1700.8 fill=0
+text "Block-copy clear," font=serif size=32 x=1730.0 y=2115.0 fill=0
+text "faster RGB" font=serif size=32 x=1730.0 y=2157.0 fill=0
+rect x=2120 y=1917.2 w=200 h=285.6 fill=0
+text "40.8" font=bold size=42 x=2120.0 y=1734.4 fill=0
+text "Tighter" font=serif size=32 x=2120.0 y=2115.0 fill=0
+text "gradient loop" font=serif size=32 x=2120.0 y=2157.0 fill=0
+text "Figure 2. Frames alone (output to /dev/null), after each change. Every step was checked against the one before:" font=serif size=40 align=left x=200.0 y=2260.0 fill=0
+text "output is bit-identical or within dither (78 dB PSNR or better), and all 18 checks in tools/test.sh pass." font=serif size=40 align=left x=200.0 y=2320.0 fill=0
+text "Table 1. Every measurement, best of 3 where repeated. Bold marks the best value in each row." font=serif size=40 align=left x=200.0 y=2440.0 fill=0
+line x=200.0 y=2495.0 x2=2350.0 y2=2495.0 width=4 fill=0
+text "Metric" font=bold size=44 align=left x=230.0 y=2550.0 fill=0
+text "af before" font=bold size=44 x=1350.0 y=2550.0 fill=0
+text "af now" font=bold size=44 x=1750.0 y=2550.0 fill=0
+text "HyperFrames" font=bold size=44 x=2150.0 y=2550.0 fill=0
+line x=200.0 y=2600.0 x2=2350.0 y2=2600.0 width=2 fill=0
+text "Render 240 frames to MP4 (s)" font=serif size=44 align=left x=230.0 y=2660.0 fill=0
+text "77.6" font=serif size=44 x=1350.0 y=2660.0 fill=0
+text "46.1" font=serif size=44 x=1750.0 y=2660.0 fill=0
+text "12.4" font=bold size=44 x=2150.0 y=2660.0 fill=0
+text "Check a scene (s)" font=serif size=44 align=left x=230.0 y=2732.0 fill=0
+text "0.06" font=bold size=44 x=1350.0 y=2732.0 fill=0
+text "0.06" font=bold size=44 x=1750.0 y=2732.0 fill=0
+text "0.45" font=serif size=44 x=2150.0 y=2732.0 fill=0
+text "Render one preview frame (s)" font=serif size=44 align=left x=230.0 y=2804.0 fill=0
+text "2.5" font=serif size=44 x=1350.0 y=2804.0 fill=0
+text "2.3" font=serif size=44 x=1750.0 y=2804.0 fill=0
+text "2.2" font=bold size=44 x=2150.0 y=2804.0 fill=0
+text "Peak memory, full render (MB)" font=serif size=44 align=left x=230.0 y=2876.0 fill=0
+text "789" font=serif size=44 x=1350.0 y=2876.0 fill=0
+text "783" font=serif size=44 x=1750.0 y=2876.0 fill=0
+text "583" font=bold size=44 x=2150.0 y=2876.0 fill=0
+text "Installed size (MB)" font=serif size=44 align=left x=230.0 y=2948.0 fill=0
+text "3.0" font=bold size=44 x=1350.0 y=2948.0 fill=0
+text "3.0" font=bold size=44 x=1750.0 y=2948.0 fill=0
+text "410" font=serif size=44 x=2150.0 y=2948.0 fill=0
+line x=200.0 y=2998.0 x2=2350.0 y2=2998.0 width=4 fill=0
+text "Next: compiling af with Rattle's optimizing compiler instead of stage0. Its bootstrap is running now." font=italic size=40 align=left x=200.0 y=3080.0 fill=0.2
