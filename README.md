@@ -1,6 +1,6 @@
 # andrewframes
 
-Motion graphics from a text file, rendered by one 2.8 MB program written entirely in [Rattle](https://github.com/anthropics/rattle) and compiled by Rattle's own toolchain.
+Motion graphics from a text file, rendered by one 3.0 MB program written entirely in [Rattle](https://github.com/anthropics/rattle) and compiled by Rattle's own toolchain.
 
 ```
 video 1920x1080 fps=30 duration=4 gray
@@ -24,7 +24,7 @@ af render hello.af | sh -c "$(af ffmpeg hello.af hello.mp4)"
 
 [HyperFrames](https://github.com/heygen-com/hyperframes) renders video by loading HTML and GSAP into headless Chrome, screenshotting every frame and piping them to ffmpeg. It carries a browser, Node and 75 npm packages to draw rectangles.
 
-andrewframes draws the frames itself: a scanline rasterizer with exact area coverage, a TrueType parser, gradients, blur, masks, motion blur, grain, particles, speed lines and a sound synthesizer, in 3,235 lines of Rattle with no dependencies. It writes raw frames to a pipe and lets ffmpeg encode.
+andrewframes draws the frames itself: a scanline rasterizer with exact area coverage, a TrueType parser, gradients, blur, masks, motion blur, grain, particles, speed lines and a sound synthesizer, in 3,420 lines of Rattle with no dependencies. It writes raw frames to a pipe and lets ffmpeg encode.
 
 It is built for agents. A scene is a flat text file with one element per line, so an agent writes it in one pass and edits it with a line diff. Every command is a single call that returns JSON or a PNG to look at, and errors name the line. The whole format fits in [AGENTS.md](AGENTS.md).
 
@@ -34,7 +34,7 @@ Same 8 s 1080p30 scene in both (64 staggered tiles, a counter, a title, a rotati
 
 | | HyperFrames 0.10.49 | andrewframes |
 |---|---|---|
-| install | 114 MB of npm packages (75), plus Chrome (296 MB headless shell) | **2.8 MB**, one binary |
+| install | 114 MB of npm packages (75), plus Chrome (296 MB headless shell) | **3.0 MB**, one binary |
 | runtime | Node, headless Chrome, GSAP | none |
 | scene the agent writes | 3.1 KB HTML (+ 73 KB GSAP) | **1.0 KB** text |
 | render to MP4, 240 frames | **12.4 s** | 77.6 s |
@@ -107,6 +107,8 @@ tools/build.sh /path/to/rattle     # writes build/af
 ```sh
 af render launch/launch.af | sh -c "$(af ffmpeg launch/launch.af launch.mp4)"
 ```
+
+The film and the figures in `docs/figures` were made before editing support landed, when af was 2.8 MB and 3,235 lines; they quote those numbers.
 
 ## Fonts
 
