@@ -45,9 +45,9 @@ Best of runs on an idle 4 core cloud VM. HyperFrames ran on its fastest path (ch
 
 andrewframes still renders slower, and here is why. The binary comes from Rattle's stage0 compiler, the small verified backend that bootstraps Rattle. It keeps every local in memory and inlines nothing, by design, so each pixel costs about 300 ns where optimized code needs a few.
 
-The renderer is written around that. Layers visit only the pixels they drew; a radial gradient takes one square root every 16 pixels and interpolates between; frames convert to bytes with one bit split a pixel and block-copy plain background rows; buffers are built and cleared with bulk copies; writing to ffmpeg overlaps rendering; and `sheet` renders its frames on every core (24 frames: 26.9 s to 9.6 s). Together that took the benchmark from 77.6 s to 46.1 s and a blank 1080p second from 6.6 s to 0.9 s, with output unchanged to within dither.
+The renderer is written around that. Layers visit only the pixels they drew; a radial gradient fills in its own loop, taking one square root every 16 pixels and interpolating between; frames convert to bytes with one bit split a pixel and block-copy plain background rows; buffers are built and cleared with bulk copies; writing to ffmpeg overlaps rendering; and `sheet` renders its frames on every core (24 frames: 26.9 s to 9.6 s). Together that took the benchmark from 77.6 s to 46.1 s and a blank 1080p second from 6.6 s to 0.9 s, with output unchanged to within dither.
 
-The rest needs Rattle's optimizing compiler. Its bootstrap (four to six hours on 12 cores and 32 GB) is running on this 4 core machine; once it finishes, af is rebuilt with it and the table updated.
+The rest needs Rattle's optimizing compiler. Its bootstrap (four to six hours on 12 cores and 32 GB) is running on this 4 core machine, now past the slowest step of its first stage; once it finishes, `tools/build-o3.sh` rebuilds af with it at O3 and this table is updated. Until then andrewframes renders the benchmark about 3.7x slower than HyperFrames, and wins on size, scene length, checking and preview frames.
 
 The frame at 3 s from each, HyperFrames on the left, andrewframes on the right:
 
@@ -95,7 +95,7 @@ bench/        the benchmark scene in both formats and run.sh
 assets/fonts/ Inter Display (SIL OFL)
 examples/     edit.af, an edit of two clips with graphics
 skills/       the agent skill
-tools/        build.sh, test.sh
+tools/        build.sh (stage0), build-o3.sh (optimizing compiler), test.sh
 ```
 
 ## Building
@@ -105,6 +105,12 @@ tools/build.sh /path/to/rattle     # writes build/af
 ```
 
 `/path/to/rattle` is a clone of github.com/anthropics/rattle with `antt` built (`cargo build --release` in `antt/`). The first build compiles Rattle's core and std too: about half an hour on 4 cores and 17 GB of memory (swap counts). Later builds keep that work in `build/stage0-work/` and redo only af's own steps, about 4 minutes.
+
+```sh
+tools/build-o3.sh /path/to/rattle /path/to/rattle/build/rattle   # writes build/af-o3
+```
+
+With a `rattle` compiler from Rattle's `bootstrap.sh`, this compiles the library and af at O3 the way the bootstrap compiles the compiler, without Bazel.
 
 ## The launch film
 
