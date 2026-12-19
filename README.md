@@ -1,6 +1,6 @@
 # andrewframes
 
-Motion graphics from a text file, rendered by one 493 KB program written entirely in [Rattle](https://github.com/anthropics/rattle) and compiled by Rattle's own optimizing compiler. It renders 1.9x faster than HyperFrames from an 830x smaller install.
+Motion graphics from a text file, rendered by one 493 KB program written entirely in [Rattle](https://github.com/anthropics/rattle) and compiled by Rattle's own optimizing compiler. It renders 1.8x faster than HyperFrames from an 830x smaller install. The full write-up, with method and every measurement, is the paper: [`docs/paper/paper.pdf`](docs/paper/paper.pdf).
 
 ```
 video 1920x1080 fps=30 duration=4 gray
@@ -37,22 +37,23 @@ Same 8 s 1080p30 scene in both (64 staggered tiles, a counter, a title, a rotati
 | install | 114 MB of npm packages (75), plus Chrome (296 MB headless shell) | **493 KB**, one binary |
 | runtime | Node, headless Chrome, GSAP | none |
 | scene the agent writes | 3.1 KB HTML (+ 73 KB GSAP) | **1.0 KB** text |
-| render to MP4, 240 frames | 12.1 s | **6.4 s** (1.9x faster) |
-| frames alone, 240 | | 2.5 s |
-| one preview frame (`snapshot` / `still`) | 2.2 s | **0.17 s** |
-| check a scene (`lint` / `check`) | 0.45 s | **0.06 s** |
-| contact sheet of 24 frames | | 0.48 s |
-| peak memory of a full render | **583 MB** | 899 MB |
+| render to MP4, 240 frames | 12.5 s | **7.1 s** (1.77x faster) |
+| frames alone, 240 | | 3.0 s |
+| one preview frame (`snapshot` / `still`) | 2.0 s | **0.14 s** |
+| check a scene (`lint` / `check`) | 0.46 s | **0.03 s** |
+| contact sheet of 24 frames | | 0.50 s |
+| peak memory of a full render | **629 MB** | 900 MB |
+| peak memory of a preview frame | 276 MB | **128 MB** |
 
-Best of 3 or more runs on one idle 4 core cloud VM, measured in the same session, interleaved. HyperFrames ran on its fastest path (chrome-headless-shell with `beginFrame`, set through `PRODUCER_HEADLESS_SHELL_PATH`); its earlier best was 12.4 s. Memory counts every process in the tree, ffmpeg and Chrome included; af's is higher because it renders 4 frames at once in float buffers while x264 encodes. andrewframes is `build/af-o3`, from `tools/build-o3.sh`.
+Best of 3 runs (6 for HyperFrames' render) on one idle 4 core cloud VM, all in one session, interleaved, by [`docs/paper/measure.sh`](docs/paper/measure.sh); raw numbers in [`results.tsv`](docs/paper/results.tsv). Medians are within 8% of the best. HyperFrames ran on its fastest path (chrome-headless-shell with `beginFrame`, set through `PRODUCER_HEADLESS_SHELL_PATH`). An earlier session measured 6.4 s against 12.1 s. Memory counts every process in the tree, ffmpeg and Chrome included; af's is higher because it renders 4 frames at once in float buffers while x264 encodes. andrewframes is `build/af-o3`, from `tools/build-o3.sh`.
 
 ### How it got there
 
-The same source first came out of Rattle's stage0 compiler, the small verified backend that bootstraps Rattle. It keeps every local in memory and inlines nothing, by design: about eight memory moves for each operation. That build rendered the benchmark in 77.6 s.
+The same source first came out of Rattle's stage0 compiler, the small verified backend that bootstraps Rattle. It keeps every local in memory and inlines nothing, by design: about eight memory moves for each operation. That build produced the benchmark's frames in 77.6 s.
 
-The renderer was then written around per-pixel cost. Layers visit only the pixels they drew; a radial gradient fills in its own loop, taking one square root every 16 pixels and interpolating between; frames convert to bytes with one bit split a pixel and block-copy plain background rows; buffers are built and cleared with bulk copies; writing to ffmpeg overlaps rendering; and `sheet` renders its frames on every core. That took the stage0 build to 46.1 s, with output unchanged to within dither.
+The renderer was then written around per-pixel cost. Layers visit only the pixels they drew; a radial gradient fills in its own loop, taking one square root every 16 pixels and interpolating between; frames convert to bytes with one bit split a pixel and block-copy plain background rows; buffers are built and cleared with bulk copies; writing to ffmpeg overlaps rendering; and `sheet` renders its frames on every core. That took the stage0 build's frames from 77.6 s to 40.2 s; 0.06% of output bytes moved by one level, none by more.
 
-Then Rattle's optimizing compiler was bootstrapped on this 4 core, 15 GB machine (stage0 to a full compiler in about five hours, resuming an earlier partial run), and `tools/build-o3.sh` compiled the library and af at O3 in under 2 minutes. Frames alone went from 40.8 s to 2.5 s, 17x, with byte-identical output, and the binary shrank from 3.0 MB to 493 KB. Encoding is now most of the render time.
+Then Rattle's optimizing compiler was bootstrapped on this 4 core, 15 GB machine (stage0 to a full compiler in about five hours, resuming an earlier partial run), and `tools/build-o3.sh` compiled the library and af at O3 in under 2 minutes. Frames alone went from 40.2 s to 3.0 s, 13x, with output byte-identical to the stage0 build, and the binary shrank from 3.0 MB to 493 KB. Encoding is now most of the render time.
 
 The frame at 3 s from each, HyperFrames on the left, andrewframes on the right:
 
@@ -122,7 +123,7 @@ tools/build.sh /path/to/rattle                                   # writes build/
 af render launch/launch.af | sh -c "$(af ffmpeg launch/launch.af launch.mp4)"
 ```
 
-The film and the figures in `docs/figures` were made before editing support landed, when af was 2.8 MB and 3,235 lines; they quote those numbers.
+The film and the figures in `docs/figures` were made before editing support landed, when af was 2.8 MB and 3,235 lines; they quote those numbers. The current figures are in [`docs/paper/figures`](docs/paper/figures), generated from `results.tsv` by `make.py` and drawn by af.
 
 ## Fonts
 
