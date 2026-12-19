@@ -1,0 +1,40 @@
+# Table 1: every measurement, render time included. Booktabs rules.
+video 1600x1000 fps=1 duration=1 gray bg=#fff
+font serif=fonts/LiberationSerif-Regular.ttf
+font bold=fonts/LiberationSerif-Bold.ttf
+font italic=fonts/LiberationSerif-Italic.ttf
+
+text "Table 1. HyperFrames 0.10.49 and andrewframes on the same 8 s, 1080p30 scene. Bold marks the" font=serif size=27 align=left x=150 y=110 fill=0
+text "better value. Times are the best of 3 runs on an idle 4 core VM, including x264 encoding." font=serif size=27 align=left x=150 y=150 fill=0
+
+line x=150 y=215 x2=1450 y2=215 width=3 fill=0
+text "Metric" font=bold size=30 align=left x=170 y=262 fill=0
+text "HyperFrames" font=bold size=30 x=1000 y=262 fill=0
+text "andrewframes" font=bold size=30 x=1310 y=262 fill=0
+line x=150 y=305 x2=1450 y2=305 width=1.5 fill=0
+
+text "Installed size (MB)" font=serif size=30 align=left x=170 y=355 fill=0
+text "410" font=serif size=30 x=1000 y=355 fill=0
+text "2.8" font=bold size=30 x=1310 y=355 fill=0
+text "npm packages" font=serif size=30 align=left x=170 y=420 fill=0
+text "75" font=serif size=30 x=1000 y=420 fill=0
+text "0" font=bold size=30 x=1310 y=420 fill=0
+text "Runtime required" font=serif size=30 align=left x=170 y=485 fill=0
+text "Node, Chrome" font=serif size=30 x=1000 y=485 fill=0
+text "none" font=bold size=30 x=1310 y=485 fill=0
+text "Scene source (bytes)" font=serif size=30 align=left x=170 y=550 fill=0
+text "3,090" font=serif size=30 x=1000 y=550 fill=0
+text "1,031" font=bold size=30 x=1310 y=550 fill=0
+text "Third-party code loaded (bytes)" font=serif size=30 align=left x=170 y=615 fill=0
+text "72,927" font=serif size=30 x=1000 y=615 fill=0
+text "0" font=bold size=30 x=1310 y=615 fill=0
+text "Sound effects" font=serif size=30 align=left x=170 y=680 fill=0
+text "files" font=serif size=30 x=1000 y=680 fill=0
+text "synthesized" font=bold size=30 x=1310 y=680 fill=0
+text "Render 240 frames to MP4 (s)" font=serif size=30 align=left x=170 y=745 fill=0
+text "12.4" font=bold size=30 x=1000 y=745 fill=0
+text "77.6*" font=serif size=30 x=1310 y=745 fill=0
+line x=150 y=790 x2=1450 y2=790 width=3 fill=0
+
+text "* Built with Rattle's stage0 bootstrap compiler, which keeps every local in memory and inlines nothing." font=italic size=26 align=left x=150 y=840 fill=0.2
+text "  Rattle's optimizing O3 compiler was not used." font=italic size=26 align=left x=150 y=878 fill=0.2

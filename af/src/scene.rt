@@ -1,0 +1,985 @@
+//! The .af format: parsing it, and drawing a scene at any time.
+//!
+//! One element per line, its keyframe tracks indented under it, absolute
+//! seconds everywhere. AGENTS.md is the reference.
+
+use crate::ease::{self, Ease, SNAP};
+use crate::font::Font;
+use crate::num::{self, fd, fl, narrow, wide};
+use crate::paint::{cell, clampf, cos, gray, hash, sin, Canvas, Color, Paint, Path, IDENTITY, PI};
+
+pub const PROPS: [&str; 41] = [
+    "x", "y", "x2", "y2", "w", "h", "r", "width", "size", "scale", "rotate", "opacity", "blur", "tracking",
+    "radius", "sweep", "angle", "draw", "stagger", "rise", "ldur", "lstart", "reveal", "fill", "from", "to",
+    "align", "stroke", "px", "py", "value", "n", "cols", "dx", "dy", "dt", "reach", "life", "inner", "outer", "len",
+];
+const X: usize = 0;
+const Y: usize = 1;
+const X2: usize = 2;
+const Y2: usize = 3;
+const W: usize = 4;
+const H: usize = 5;
+const R: usize = 6;
+const WIDTH: usize = 7;
+const SIZE: usize = 8;
+const SCALE: usize = 9;
+const ROTATE: usize = 10;
+const OPACITY: usize = 11;
+const BLUR: usize = 12;
+const TRACKING: usize = 13;
+const RADIUS: usize = 14;
+const SWEEP: usize = 15;
+const ANGLE: usize = 16;
+const DRAW: usize = 17;
+const STAGGER: usize = 18;
+const RISE: usize = 19;
+const LDUR: usize = 20;
+const LSTART: usize = 21;
+const REVEAL: usize = 22;
+const FILL: usize = 23;
+const FROM: usize = 24;
+const TO: usize = 25;
+const ALIGN: usize = 26;
+const STROKE: usize = 27;
+const PX: usize = 28;
+const PY: usize = 29;
+const VALUE: usize = 30;
+const N: usize = 31;
+const COLS: usize = 32;
+const DX: usize = 33;
+const DY: usize = 34;
+const DT: usize = 35;
+const REACH: usize = 36;
+const LIFE: usize = 37;
+const INNER: usize = 38;
+const OUTER: usize = 39;
+const LEN: usize = 40;
+const COUNT: usize = 41;
+
+pub const KINDS: [&str; 9] = ["text", "rect", "circle", "ring", "line", "group", "repeat", "burst", "rays"];
+pub const TEXT: usize = 0;
+const RECT: usize = 1;
+const CIRCLE: usize = 2;
+const RING: usize = 3;
+const LINE: usize = 4;
+const GROUP: usize = 5;
+const REPEAT: usize = 6;
+const BURST: usize = 7;
+const RAYS: usize = 8;
+
+fn defaults() -> Vec<f64> {
+    let mut d = vec![0.0; COUNT];
+    d[W] = 100.0;
+    d[H] = 100.0;
+    d[R] = 50.0;
+    d[WIDTH] = 4.0;
+    d[SIZE] = 100.0;
+    d[SCALE] = 1.0;
+    d[OPACITY] = 1.0;
+    d[SWEEP] = 360.0;
+    d[DRAW] = 1.0;
+    d[LDUR] = 0.6;
+    d[LSTART] = -1.0;
+    d[REVEAL] = 1.0;
+    d[FILL] = 1.0;
+    d[TO] = 1.0e9;
+    d[ALIGN] = 0.5;
+    d[N] = 1.0;
+    d[REACH] = 300.0;
+    d[LIFE] = 0.8;
+    d[INNER] = 380.0;
+    d[OUTER] = 700.0;
+    d[LEN] = 900.0;
+    d
+}
+
+#[derive(Drop)]
+pub struct Track {
+    /// Time, value, time, value...
+    keys: Vec<f64>,
+    ease: Ease,
+    /// Inside a `repeat`, this track's own delay per copy, if it has one.
+    dt: Option<f64>,
+}
+
+#[derive(Drop)]
+pub struct Node {
+    pub kind: usize,
+    indent: usize,
+    base: Vec<f64>,
+    tracks: Vec<Option<Track>>,
+    text: String,
+    font: usize,
+    color: Option<Color>,
+    /// Radial?, from, to, angle or radius, cx, cy.
+    grad: Option<(bool, Color, Color, f32, f32, f32)>,
+    lease: Ease,
+    children: Vec<usize>,
+}
+
+#[derive(Drop)]
+pub struct Audio {
+    pub path: String,
+    pub at: f64,
+    pub volume: f64,
+}
+
+/// A piece of footage on the timeline: source seconds `from`..`to` (0: to its
+/// end) shown from `at`, at `speed`, fading over `fade` seconds at each end.
+#[derive(Drop)]
+pub struct Clip {
+    pub path: String,
+    pub at: f64,
+    pub from: f64,
+    pub to: f64,
+    pub speed: f64,
+    pub volume: f64,
+    pub fade: f64,
+}
+
+impl Clip {
+    /// When it leaves the timeline, if its end is known.
+    pub fn end(&self) -> Option<f64> {
+        if self.to > self.from { Some(self.at + (self.to - self.from) / self.speed) } else { None }
+    }
+}
+
+/// A synthesized sound: which, when, how loud, its pitch, length and end.
+#[derive(Clone, Copy)]
+pub struct Sfx {
+    pub kind: usize,
+    pub at: f64,
+    pub gain: f64,
+    pub f: f64,
+    pub len: f64,
+    pub to: f64,
+}
+
+pub const SOUNDS: [&str; 8] = ["boom", "hit", "tick", "pluck", "whoosh", "rise", "typing", "bed"];
+
+#[derive(Drop)]
+pub struct Scene {
+    pub width: usize,
+    pub height: usize,
+    pub fps: u32,
+    pub duration: f64,
+    pub gray: bool,
+    pub blur_frames: u32,
+    pub shutter: f64,
+    pub grain: f32,
+    pub vignette: f32,
+    pub bg: Color,
+    pub fonts: Vec<Font>,
+    names: Vec<String>,
+    pub nodes: Vec<Node>,
+    roots: Vec<usize>,
+    pub audio: Vec<Audio>,
+    pub sfx: Vec<Sfx>,
+    pub clips: Vec<Clip>,
+}
+
+impl Scene {
+    /// Bytes per pixel that `render` writes: 4 (premultiplied RGBA, to lay
+    /// over footage) when there are clips, else 1 for gray or 3.
+    pub fn channels(&self) -> usize {
+        if self.clips.len() > 0 { 4 } else if self.gray { 1 } else { 3 }
+    }
+
+    pub fn pix_fmt(&self) -> &str {
+        if self.clips.len() > 0 { "rgba" } else if self.gray { "gray" } else { "rgb24" }
+    }
+
+    pub fn frames(&self) -> u32 {
+        num::cell(self.duration * fd(self.fps as usize) + 0.5, 10000000) as u32
+    }
+}
+
+fn index_of(list: &[&str], s: &str) -> Option<usize> {
+    let mut i = 0;
+    while i < list.len() {
+        if list[i] == s {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+fn absf(v: f32) -> f32 {
+    if v < 0.0 { -v } else { v }
+}
+
+fn num(s: &str, what: &str) -> Result<f64, String> {
+    match num::parse(s) {
+        Some(v) => {
+            if v > -1.0e12 && v < 1.0e12 { Ok(v) } else { Err(format!("{} is out of range: `{}`", what, s)) }
+        }
+        None => Err(format!("{} must be a number, got `{}`", what, s)),
+    }
+}
+
+fn digit(c: char) -> Option<u32> {
+    let v = c as u32;
+    if v >= 48 && v <= 57 {
+        Some(v - 48)
+    } else if v >= 97 && v <= 102 {
+        Some(v - 87)
+    } else if v >= 65 && v <= 70 {
+        Some(v - 55)
+    } else {
+        None
+    }
+}
+
+/// `#rgb` or `#rrggbb`.
+fn color(s: &str) -> Result<Color, String> {
+    let bad = format!("colors are #rgb or #rrggbb, got `{}`", s);
+    let h = match s.strip_prefix("#") {
+        Some(h) => h,
+        None => return Err(bad),
+    };
+    let mut v: Vec<f32> = Vec::new();
+    for c in h.chars() {
+        match digit(c) {
+            Some(d) => v.push(fl(d as usize)),
+            None => return Err(bad),
+        }
+    }
+    if v.len() == 3 {
+        return Ok(Color { r: v[0] / 15.0, g: v[1] / 15.0, b: v[2] / 15.0 });
+    }
+    if v.len() == 6 {
+        return Ok(Color { r: (v[0] * 16.0 + v[1]) / 255.0, g: (v[2] * 16.0 + v[3]) / 255.0, b: (v[4] * 16.0 + v[5]) / 255.0 });
+    }
+    Err(bad)
+}
+
+/// Splits a line on spaces, keeping a "quoted string" whole (with \" and \n).
+fn tokens(line: &str) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let (mut quoted, mut escaped, mut had) = (false, false, false);
+    for ch in line.chars() {
+        if quoted {
+            if escaped {
+                cur.push(if ch == 'n' { '\n' } else { ch });
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                quoted = false;
+            } else {
+                cur.push(ch);
+            }
+        } else if ch == '"' {
+            quoted = true;
+            had = true;
+        } else if ch == '#' && !had && cur.len() == 0 {
+            break;
+        } else if ch == ' ' || ch == '\t' {
+            if had || cur.len() > 0 {
+                out.push(std::mem::replace(&mut cur, String::new()));
+            }
+            had = false;
+        } else {
+            cur.push(ch);
+        }
+    }
+    if quoted {
+        return Err(String::from("a quote is never closed"));
+    }
+    if had || cur.len() > 0 {
+        out.push(cur);
+    }
+    Ok(out)
+}
+
+fn pair(a: &str) -> Option<(&str, &str)> {
+    a.split_once("=")
+}
+
+fn path_in(dir: &str, p: &str) -> String {
+    if p.starts_with("/") || dir == "" { String::from(p) } else { format!("{}/{}", dir, p) }
+}
+
+/// Parses a scene. Paths in it are relative to `dir`. Errors read `line N: ...`.
+pub fn parse(src: &str, dir: &str) -> Result<Scene, String> {
+    let mut s = Scene {
+        width: 1920,
+        height: 1080,
+        fps: 30,
+        duration: 5.0,
+        gray: false,
+        blur_frames: 1,
+        shutter: 0.5,
+        grain: 0.0,
+        vignette: 0.0,
+        bg: gray(0.0),
+        fonts: Vec::new(),
+        names: Vec::new(),
+        nodes: Vec::new(),
+        roots: Vec::new(),
+        audio: Vec::new(),
+        sfx: Vec::new(),
+        clips: Vec::new(),
+    };
+    let mut open: Vec<usize> = Vec::new();
+    lines(&mut s, &mut open, src, dir, 0)?;
+    let mut i = 0;
+    while i < s.nodes.len() {
+        if s.nodes[i].base[TO] >= 1.0e9 {
+            s.nodes[i].base[TO] = s.duration;
+        }
+        i += 1;
+    }
+    Ok(s)
+}
+
+fn lines(s: &mut Scene, open: &mut Vec<usize>, src: &str, dir: &str, depth: u32) -> Result<(), String> {
+    let mut n = 0;
+    for raw in src.lines() {
+        n += 1;
+        let body = raw.trim_start();
+        if let Some(rest) = body.strip_prefix("include ") {
+            if depth > 8 {
+                return Err(format!("line {}: includes nest too deeply", n));
+            }
+            let p = path_in(dir, rest.trim());
+            let sub = match std::fs::read_to_string(&p) {
+                Ok(t) => t,
+                Err(_) => return Err(format!("line {}: can't read `{}`", n, p)),
+            };
+            let pad = &raw[..raw.len() - body.len()];
+            let mut shifted = String::new();
+            for l in sub.lines() {
+                shifted.push_str(pad);
+                shifted.push_str(l);
+                shifted.push('\n');
+            }
+            let subdir = match p.rfind("/") {
+                Some(i) => String::from(&p[..i]),
+                None => String::new(),
+            };
+            if let Err(e) = lines(s, open, &shifted, &subdir, depth + 1) {
+                return Err(format!("{} (in {})", e, p));
+            }
+            continue;
+        }
+        if let Err(e) = line(s, open, raw, dir) {
+            return Err(format!("line {}: {}", n, e));
+        }
+    }
+    Ok(())
+}
+
+fn line(s: &mut Scene, open: &mut Vec<usize>, raw: &str, dir: &str) -> Result<(), String> {
+    let mut indent = 0;
+    for ch in raw.chars() {
+        if ch == ' ' {
+            indent += 1;
+        } else if ch == '\t' {
+            indent += 2;
+        } else {
+            break;
+        }
+    }
+    let t = tokens(raw)?;
+    if t.len() == 0 {
+        return Ok(());
+    }
+    let head = t[0].as_str();
+    if head == "video" {
+        return video(s, &t);
+    }
+    if head == "font" {
+        let mut i = 1;
+        while i < t.len() {
+            let (k, v) = match pair(&t[i]) {
+                Some(p) => p,
+                None => return Err(String::from("write font NAME=path.ttf")),
+            };
+            let p = path_in(dir, v);
+            let bytes = match std::fs::read(&p) {
+                Ok(b) => b,
+                Err(_) => return Err(format!("can't read font `{}`", p)),
+            };
+            match Font::parse(bytes) {
+                Ok(f) => s.fonts.push(f),
+                Err(e) => return Err(format!("{}: {}", p, e)),
+            }
+            s.names.push(String::from(k));
+            i += 1;
+        }
+        return Ok(());
+    }
+    if head == "audio" {
+        if t.len() < 2 {
+            return Err(String::from("write audio PATH at=SECONDS volume=1"));
+        }
+        let mut a = Audio { path: path_in(dir, &t[1]), at: 0.0, volume: 1.0 };
+        let mut i = 2;
+        while i < t.len() {
+            match pair(&t[i]) {
+                Some((k, v)) if k == "at" => a.at = num(v, "at")?,
+                Some((k, v)) if k == "volume" => a.volume = num(v, "volume")?,
+                _ => return Err(format!("audio takes at= and volume=, not `{}`", t[i])),
+            }
+            i += 1;
+        }
+        s.audio.push(a);
+        return Ok(());
+    }
+    if head == "sfx" {
+        return sfx(s, &t);
+    }
+    if head == "clip" {
+        let usage = "write clip PATH at=S [from=S to=S speed=1 volume=1 fade=S]";
+        if t.len() < 2 {
+            return Err(String::from(usage));
+        }
+        let mut c = Clip { path: path_in(dir, &t[1]), at: 0.0, from: 0.0, to: 0.0, speed: 1.0, volume: 1.0, fade: 0.0 };
+        let mut i = 2;
+        while i < t.len() {
+            let (k, v) = match pair(&t[i]) {
+                Some(p) => p,
+                None => return Err(String::from(usage)),
+            };
+            let v = num(v, k)?;
+            if k == "at" {
+                c.at = v;
+            } else if k == "from" {
+                c.from = v;
+            } else if k == "to" {
+                c.to = v;
+            } else if k == "speed" {
+                c.speed = v;
+            } else if k == "volume" {
+                c.volume = v;
+            } else if k == "fade" {
+                c.fade = v;
+            } else {
+                return Err(format!("clip has no `{}`; {}", k, usage));
+            }
+            i += 1;
+        }
+        if !(c.speed >= 0.5 && c.speed <= 100.0) {
+            return Err(String::from("clip speed goes from 0.5 to 100"));
+        }
+        if c.at < 0.0 || c.from < 0.0 || c.fade < 0.0 || (c.to != 0.0 && c.to <= c.from) {
+            return Err(String::from("clip times are seconds from 0, and to= comes after from="));
+        }
+        s.clips.push(c);
+        return Ok(());
+    }
+    if let Some(kind) = index_of(&KINDS, head) {
+        return element(s, open, &t, kind, indent);
+    }
+    if let Some(p) = index_of(&PROPS, head) {
+        return track(s, &t, p, indent);
+    }
+    Err(format!(
+        "unknown `{}`. A line starts with video, font, audio, sfx, clip, include, an element ({}), or a property to animate",
+        head,
+        KINDS.join(" ")
+    ))
+}
+
+fn video(s: &mut Scene, t: &Vec<String>) -> Result<(), String> {
+    let mut i = 1;
+    while i < t.len() {
+        let a = t[i].as_str();
+        i += 1;
+        if a == "gray" {
+            s.gray = true;
+            continue;
+        }
+        if let Some((w, h)) = a.split_once("x") {
+            if let (Ok(w), Ok(h)) = (w.parse::<usize>(), h.parse::<usize>()) {
+                if w == 0 || h == 0 || w > 8192 || h > 8192 {
+                    return Err(String::from("each side of the video is 1 to 8192 pixels"));
+                }
+                s.width = w;
+                s.height = h;
+                continue;
+            }
+        }
+        let (k, v) = match pair(a) {
+            Some(p) => p,
+            None => return Err(format!("video: expected WxH, gray or key=value, got `{}`", a)),
+        };
+        if k == "fps" {
+            s.fps = num::cell(num(v, "fps")?, 240) as u32;
+            if s.fps == 0 {
+                s.fps = 1;
+            }
+        } else if k == "duration" {
+            s.duration = ease::clamp(num(v, "duration")?, 0.0, 36000.0);
+        } else if k == "motionblur" {
+            s.blur_frames = num::cell(num(v, "motionblur")?, 64) as u32;
+            if s.blur_frames == 0 {
+                s.blur_frames = 1;
+            }
+        } else if k == "shutter" {
+            s.shutter = ease::clamp(num(v, "shutter")?, 0.0, 1.0);
+        } else if k == "grain" {
+            s.grain = narrow(num(v, "grain")?);
+        } else if k == "vignette" {
+            s.vignette = narrow(num(v, "vignette")?);
+        } else if k == "bg" {
+            s.bg = color(v)?;
+        } else {
+            return Err(format!("video has no `{}` (WxH fps duration motionblur shutter grain vignette bg gray)", k));
+        }
+    }
+    Ok(())
+}
+
+fn sfx(s: &mut Scene, t: &Vec<String>) -> Result<(), String> {
+    let usage = format!("write sfx KIND at=SECONDS [gain= f= len= to=], with KIND one of {}", SOUNDS.join(" "));
+    if t.len() < 2 {
+        return Err(usage);
+    }
+    let kind = match index_of(&SOUNDS, &t[1]) {
+        Some(k) => k,
+        None => return Err(usage),
+    };
+    let mut x = Sfx { kind, at: 0.0, gain: 1.0, f: 0.0, len: 0.0, to: 0.0 };
+    let mut i = 2;
+    while i < t.len() {
+        let (k, v) = match pair(&t[i]) {
+            Some(p) => p,
+            None => return Err(usage),
+        };
+        let v = num(v, k)?;
+        if k == "at" {
+            x.at = v;
+        } else if k == "gain" {
+            x.gain = v;
+        } else if k == "f" {
+            x.f = v;
+        } else if k == "len" {
+            x.len = v;
+        } else if k == "to" {
+            x.to = v;
+        } else {
+            return Err(usage);
+        }
+        i += 1;
+    }
+    s.sfx.push(x);
+    Ok(())
+}
+
+fn element(s: &mut Scene, open: &mut Vec<usize>, t: &Vec<String>, kind: usize, indent: usize) -> Result<(), String> {
+    while open.len() > 0 && s.nodes[open[open.len() - 1]].indent >= indent {
+        open.pop();
+    }
+    let mut tracks = Vec::new();
+    let mut k = 0;
+    while k < COUNT {
+        tracks.push(None);
+        k += 1;
+    }
+    let mut n = Node {
+        kind,
+        indent,
+        base: defaults(),
+        tracks,
+        text: String::new(),
+        font: 0,
+        color: None,
+        grad: None,
+        lease: SNAP,
+        children: Vec::new(),
+    };
+    if kind == GROUP {
+        n.base[PX] = fd(s.width) / 2.0;
+        n.base[PY] = fd(s.height) / 2.0;
+    }
+    if kind == BURST || kind == RAYS {
+        n.base[N] = if kind == BURST { 40.0 } else { 72.0 };
+        n.base[R] = 6.0;
+    }
+    let mut i = 1;
+    if kind == TEXT {
+        if t.len() < 2 {
+            return Err(String::from("text needs a \"quoted string\""));
+        }
+        if s.fonts.len() == 0 {
+            return Err(String::from("text needs a font: add `font main=path/to/font.ttf` above it"));
+        }
+        n.text = t[1].clone();
+        i = 2;
+    }
+    while i < t.len() {
+        let (k, v) = match pair(&t[i]) {
+            Some(p) => p,
+            None => return Err(format!("expected key=value, got `{}`", t[i])),
+        };
+        i += 1;
+        if k == "font" {
+            let mut f = 0;
+            while f < s.names.len() && s.names[f] != v {
+                f += 1;
+            }
+            if f == s.names.len() {
+                return Err(format!("no font named `{}`", v));
+            }
+            n.font = f;
+        } else if k == "align" && (v == "left" || v == "center" || v == "right") {
+            n.base[ALIGN] = if v == "left" { 0.0 } else if v == "center" { 0.5 } else { 1.0 };
+        } else if k == "grad" {
+            n.grad = Some(gradient(v)?);
+        } else if k == "lease" {
+            n.lease = match ease::named(v) {
+                Some(e) => e,
+                None => return Err(format!("unknown ease `{}`", v)),
+            };
+        } else if k == "fill" && v.starts_with("#") {
+            n.color = Some(color(v)?);
+        } else {
+            match index_of(&PROPS, k) {
+                Some(p) => n.base[p] = num(v, k)?,
+                None => return Err(format!("unknown property `{}`. Properties: {}", k, PROPS.join(" "))),
+            }
+        }
+    }
+    let at = s.nodes.len();
+    if open.len() > 0 {
+        let g = open[open.len() - 1];
+        s.nodes[g].children.push(at);
+    } else {
+        s.roots.push(at);
+    }
+    if kind == GROUP || kind == REPEAT {
+        open.push(at);
+    }
+    s.nodes.push(n);
+    Ok(())
+}
+
+/// grad=linear,#from,#to[,ANGLE] or grad=radial,#from,#to,RADIUS[,CX,CY]
+fn gradient(v: &str) -> Result<(bool, Color, Color, f32, f32, f32), String> {
+    let usage = "write grad=linear,#from,#to[,angle] or grad=radial,#from,#to,radius[,cx,cy]";
+    let p: Vec<&str> = v.split(",").collect();
+    if p.len() < 3 || !(p[0] == "linear" || p[0] == "radial") {
+        return Err(String::from(usage));
+    }
+    let radial = p[0] == "radial";
+    let mut f = vec![if radial { 100.0 } else { 180.0 }, 0.0, 0.0];
+    let mut i = 3;
+    while i < p.len() && i < 6 {
+        f[i - 3] = num(p[i], "grad")?;
+        i += 1;
+    }
+    Ok((radial, color(p[1])?, color(p[2])?, narrow(f[0]), narrow(f[1]), narrow(f[2])))
+}
+
+fn track(s: &mut Scene, t: &Vec<String>, p: usize, indent: usize) -> Result<(), String> {
+    let last = s.nodes.len();
+    if last == 0 || indent <= s.nodes[last - 1].indent {
+        return Err(format!("indent the `{}` keyframes under an element", t[0]));
+    }
+    let mut tr = Track { keys: Vec::new(), ease: ease::LINEAR, dt: None };
+    let mut i = 1;
+    while i < t.len() {
+        let a = t[i].as_str();
+        i += 1;
+        if let Some((k, v)) = pair(a) {
+            if k != "dt" {
+                return Err(format!("a track takes keyframes, an ease and dt=, not `{}`", a));
+            }
+            tr.dt = Some(num(v, "dt")?);
+        } else if let Some((at, v)) = a.split_once(":") {
+            let time = num(at, "a keyframe's time")?;
+            let n = tr.keys.len();
+            if n >= 2 && time < tr.keys[n - 2] {
+                return Err(format!("keyframe times go forward: {} comes after {}", num::show(time), num::show(tr.keys[n - 2])));
+            }
+            tr.keys.push(time);
+            tr.keys.push(num(v, &t[0])?);
+        } else {
+            tr.ease = match ease::named(a) {
+                Some(e) => e,
+                None => {
+                    return Err(format!(
+                        "unknown ease `{}`: linear snap glide elastic bounce, or in/out/inout with quad cubic quart expo sine back",
+                        a
+                    ))
+                }
+            };
+        }
+    }
+    if tr.keys.len() == 0 {
+        return Err(format!("`{}` needs keyframes like 0:0 1.5:100", t[0]));
+    }
+    s.nodes[last - 1].tracks[p] = Some(tr);
+    Ok(())
+}
+
+/// When a node is drawn: the time, and inside a `repeat`, which copy and the
+/// delay per copy.
+#[derive(Clone, Copy)]
+struct When {
+    t: f64,
+    copy: f64,
+    dt: f64,
+}
+
+impl When {
+    fn local(self) -> f64 {
+        self.t - self.copy * self.dt
+    }
+}
+
+impl Node {
+    fn val(&self, p: usize, w: When) -> f64 {
+        match &self.tracks[p] {
+            Some(tr) => {
+                let dt = match tr.dt {
+                    Some(d) => d,
+                    None => w.dt,
+                };
+                ease::keys(w.t - w.copy * dt, &tr.keys, tr.ease)
+            }
+            None => self.base[p],
+        }
+    }
+    fn f(&self, p: usize, w: When) -> f32 {
+        narrow(self.val(p, w))
+    }
+}
+
+/// Draws the scene at `t` seconds.
+/// Draws the scene at `t`. Over footage (`see_through`) the background stays
+/// transparent and the vignette is left to the footage.
+pub fn draw(s: &Scene, c: &mut Canvas, t: f64, see_through: bool) {
+    c.clear(s.bg, if see_through { 0.0 } else { 1.0 });
+    let w = When { t, copy: 0.0, dt: 0.0 };
+    let mut i = 0;
+    while i < s.roots.len() {
+        node(s, c, s.roots[i], w);
+        i += 1;
+    }
+    if s.vignette > 0.0 && !see_through {
+        c.vignette(s.vignette);
+    }
+}
+
+fn node(s: &Scene, c: &mut Canvas, i: usize, w: When) {
+    let n = &s.nodes[i];
+    if w.local() < n.val(FROM, w) || w.local() >= n.val(TO, w) {
+        return;
+    }
+    let op = clampf(n.f(OPACITY, w), 0.0, 1.0);
+    if op <= 0.001 {
+        return;
+    }
+    let (tf, outer) = (c.tf, c.opacity);
+    let blur = n.f(BLUR, w);
+    let reveal = clampf(n.f(REVEAL, w), 0.0, 1.0);
+    let masked = reveal < 0.999 && (n.kind == TEXT || n.kind == RECT);
+    let layered = blur > 0.3 || masked || (n.kind == GROUP && op < 1.0);
+    if layered {
+        c.layer();
+        c.opacity = 1.0;
+    } else {
+        c.opacity = outer * op;
+    }
+    let (x, y) = (n.f(X, w), n.f(Y, w));
+    let (sc, rot) = (n.f(SCALE, w), n.f(ROTATE, w));
+    if n.kind == GROUP {
+        let (px, py) = (n.f(PX, w), n.f(PY, w));
+        c.tf = c.tf.translate(x + px, y + py).rotate(rot).scale(sc, sc).translate(-px, -py);
+    } else if n.kind != REPEAT {
+        c.tf = c.tf.translate(x, y).rotate(rot).scale(sc, sc);
+    }
+    let mut mask = Path::new();
+    if n.kind == GROUP {
+        children(s, c, n, w);
+    } else if n.kind == REPEAT {
+        let count = cell(n.f(N, w), 100000);
+        let cols = cell(n.f(COLS, w), 100000);
+        let cols = if cols == 0 { count } else { cols };
+        let (dx, dy, dt) = (n.f(DX, w), n.f(DY, w), n.val(DT, w));
+        let base = c.tf.translate(x, y);
+        let mut k = 0;
+        while k < count {
+            c.tf = base.translate(dx * fl(k % cols), dy * fl(k / cols));
+            children(s, c, n, When { t: w.t, copy: fd(k), dt });
+            k += 1;
+        }
+    } else if n.kind == RECT {
+        let (bw, bh, st) = (n.f(W, w), n.f(H, w), n.f(STROKE, w));
+        let shape = if st > 0.0 {
+            Path::frame(-bw / 2.0, -bh / 2.0, bw, bh, n.f(RADIUS, w), st)
+        } else {
+            Path::rect(-bw / 2.0, -bh / 2.0, bw, bh, n.f(RADIUS, w))
+        };
+        c.fill(&shape, paint(n, w, bw, bh));
+        mask = Path::rect(-bw / 2.0 - 1.0, -bh / 2.0 - 1.0, (bw + 2.0) * reveal, bh + 2.0, 0.0);
+    } else if n.kind == CIRCLE {
+        let (r, st) = (n.f(R, w), n.f(STROKE, w));
+        let shape = if st > 0.0 { Path::arc(0.0, 0.0, r - st, r, 0.0, 360.0) } else { Path::circle(0.0, 0.0, r) };
+        c.fill(&shape, paint(n, w, 2.0 * r, 2.0 * r));
+    } else if n.kind == RING {
+        let (r, width, a) = (n.f(R, w), n.f(WIDTH, w), n.f(ANGLE, w));
+        c.fill(&Path::arc(0.0, 0.0, r - width / 2.0, r + width / 2.0, a, a + n.f(SWEEP, w)), paint(n, w, 2.0 * r, 2.0 * r));
+    } else if n.kind == LINE {
+        let d = clampf(n.f(DRAW, w), 0.0, 1.0);
+        if d > 0.0 {
+            let (ex, ey) = ((n.f(X2, w) - x) * d, (n.f(Y2, w) - y) * d);
+            c.fill(&Path::line(0.0, 0.0, ex, ey, n.f(WIDTH, w)), paint(n, w, 100.0, 100.0));
+        }
+    } else if n.kind == TEXT {
+        mask = text(s, c, n, w, reveal);
+    } else if n.kind == BURST {
+        burst(c, n, w);
+    } else if n.kind == RAYS {
+        rays(c, n, w);
+    }
+    if layered {
+        c.unlayer(outer * op, blur, if masked { Some(&mask) } else { None });
+    }
+    c.tf = tf;
+    c.opacity = outer;
+}
+
+fn children(s: &Scene, c: &mut Canvas, n: &Node, w: When) {
+    let mut k = 0;
+    while k < n.children.len() {
+        node(s, c, n.children[k], w);
+        k += 1;
+    }
+}
+
+fn paint(n: &Node, w: When, bw: f32, bh: f32) -> Paint {
+    match n.grad {
+        Some((true, a, b, r, cx, cy)) => Paint::Radial(cx, cy, r, a, b),
+        Some((false, a, b, deg, _, _)) => {
+            // CSS angles: 0 points up, 90 right, and the line spans the box.
+            let r = deg * PI / 180.0;
+            let (dx, dy) = (sin(r), -cos(r));
+            let half = (absf(bw * dx) + absf(bh * dy)) / 2.0;
+            Paint::Linear(-dx * half, -dy * half, dx * half, dy * half, a, b)
+        }
+        None => Paint::Solid(match n.color {
+            Some(c) => c,
+            None => gray(n.f(FILL, w)),
+        }),
+    }
+}
+
+/// The element's own color, scaled by `k`.
+fn tint(n: &Node, w: When, k: f32) -> Paint {
+    let c = match n.color {
+        Some(c) => c,
+        None => gray(n.f(FILL, w)),
+    };
+    Paint::Solid(Color { r: c.r * k, g: c.g * k, b: c.b * k })
+}
+
+/// Draws text centered on its cap height. Gives the path that `reveal` masks with.
+fn text(s: &Scene, c: &mut Canvas, n: &Node, w: When, reveal: f32) -> Path {
+    let font = &s.fonts[n.font];
+    let size = n.f(SIZE, w);
+    let shown = if n.text.contains("{}") {
+        let v = n.val(VALUE, w);
+        let r = num::int(v);
+        n.text.replace("{}", &format!("{}", r))
+    } else {
+        n.text.clone()
+    };
+    let (ids, xs, width) = font.layout(&shown, size, n.f(TRACKING, w));
+    let x0 = -width * n.f(ALIGN, w);
+    let base = font.cap * size / font.upem / 2.0;
+    let k = size / font.upem;
+    let (stagger, rise, ldur) = (n.val(STAGGER, w), n.f(RISE, w), n.val(LDUR, w));
+    let start = if n.val(LSTART, w) < 0.0 { n.val(FROM, w) } else { n.val(LSTART, w) };
+    let fill = paint(n, w, width, size);
+    let whole = stagger == 0.0 && rise == 0.0;
+    let mut all = Path::new();
+    let mut i = 0;
+    while i < ids.len() {
+        let e = if whole {
+            1.0
+        } else if ldur > 0.0 {
+            narrow(n.lease.at((w.local() - start - fd(i) * stagger) / ldur))
+        } else {
+            1.0
+        };
+        if e > 0.001 {
+            let at = IDENTITY.translate(x0 + xs[i], base + rise * (1.0 - e)).scale(k, -k);
+            if whole {
+                font.outline(ids[i], &at, &mut all, 0);
+            } else {
+                let mut one = Path::new();
+                font.outline(ids[i], &at, &mut one, 0);
+                let saved = c.opacity;
+                c.opacity = saved * e;
+                c.fill(&one, fill);
+                c.opacity = saved;
+            }
+        }
+        i += 1;
+    }
+    if whole {
+        c.fill(&all, fill);
+    }
+    Path::rect(x0 - size, -size * 2.0, (width + 2.0 * size) * reveal, size * 4.0, 0.0)
+}
+
+/// A uniform number in [0, 1) for particle `i`, draw `j`.
+fn rand(seed: u32, i: usize, j: u32) -> f32 {
+    fl((hash(seed ^ hash((i as u32).wrapping_mul(2654435761) ^ j.wrapping_mul(40503))) & 16777215) as usize) / 16777216.0
+}
+
+const OUT_EXPO: Ease = Ease { curve: ease::Curve::Expo, side: ease::Side::Out };
+
+/// Particles thrown out from (x, y) at `from`, each living about `life` seconds.
+fn burst(c: &mut Canvas, n: &Node, w: When) {
+    let (reach, life, rmax) = (n.f(REACH, w), n.f(LIFE, w), n.f(R, w));
+    let count = cell(n.f(N, w), 10000);
+    let seed = cell(n.f(VALUE, w), 1000000) as u32 + 7;
+    let now = narrow(w.local() - n.val(FROM, w));
+    let mut i = 0;
+    while i < count {
+        let a = rand(seed, i, 0) * 2.0 * PI;
+        let d = reach * (0.35 + 0.65 * rand(seed, i, 1));
+        let l = life * (0.6 + 0.4 * rand(seed, i, 2));
+        let p = if l > 0.0 { now / l } else { 1.0 };
+        if p >= 0.0 && p < 1.0 {
+            let go = narrow(OUT_EXPO.at(wide(p))) * d;
+            let r = rmax * (0.3 + 0.7 * rand(seed, i, 3)) * (1.0 - p * p * p);
+            c.fill(&Path::circle(cos(a) * go, sin(a) * go, r), tint(n, w, 0.55 + 0.45 * rand(seed, i, 4)));
+        }
+        i += 1;
+    }
+}
+
+/// Speed lines around (x, y): they shoot out from `from` and fade by `to`.
+fn rays(c: &mut Canvas, n: &Node, w: When) {
+    let end = n.val(TO, w);
+    let (inner, outer, len, width) = (n.f(INNER, w), n.f(OUTER, w), n.f(LEN, w), n.f(WIDTH, w));
+    let count = cell(n.f(N, w), 10000);
+    let seed = cell(n.f(VALUE, w), 1000000) as u32 + 11;
+    let now = w.local();
+    let mut i = 0;
+    while i < count {
+        let a = 2.0 * PI * fl(i) / fl(count) + (rand(seed, i, 0) - 0.5) * 0.08;
+        let r0 = inner + (outer - inner) * rand(seed, i, 1);
+        let l = len * (0.22 + 0.78 * rand(seed, i, 2));
+        let start = n.val(FROM, w) + 0.25 * wide(rand(seed, i, 3));
+        let d = narrow(OUT_EXPO.at((now - start) / 0.35));
+        if d > 0.0 {
+            let fade = if now < end - 0.3 { 1.0 - 0.4 * (now - start) / (end - 0.3 - start) } else { 0.6 * (end - now) / 0.3 };
+            let saved = c.opacity;
+            c.opacity = saved * clampf(narrow(fade), 0.0, 1.0);
+            let (cs, sn) = (cos(a), sin(a));
+            let ray = Path::line(cs * r0, sn * r0, cs * (r0 + l * d), sn * (r0 + l * d), width * (0.33 + 0.67 * rand(seed, i, 4)));
+            c.fill(&ray, tint(n, w, 0.25 + 0.45 * rand(seed, i, 5)));
+            c.opacity = saved;
+        }
+        i += 1;
+    }
+}

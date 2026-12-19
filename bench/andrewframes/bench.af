@@ -1,0 +1,22 @@
+# The HyperFrames benchmark scene (hyperframes/index.html), 1:1.
+# GSAP's back.out(1.7) is outback, power3.out is outquart, power2.inOut is inoutcubic.
+video 1920x1080 fps=30 duration=8 bg=#0b0b12
+font bold=../../assets/fonts/InterDisplay-Bold.ttf
+
+rect x=960 y=540 w=1920 h=1080 grad=radial,#3b1f8f,#0b0b12,895,-384,-108
+  rotate 0:0 8:20
+  scale 0:1.2 8:1.4
+
+# 64 tiles, 8 to a row: each enters 0.03 s after the last and waves 0.02 s after.
+repeat n=64 cols=8 dx=104 dy=104 dt=0.03
+  rect x=205 y=185 w=90 h=90 radius=18 grad=linear,#ff5f6d,#ffc371,135
+    scale 0:0 0.8:1 outback
+    rotate 0:-180 0.8:0 outback
+    opacity 0:0 0.8:1
+    y 2.8:185 3.3:155 3.8:185 4.3:155 4.8:185 5.3:155 5.8:185 6.3:155 6.8:185 inoutsine dt=0.02
+
+text "BENCHMARKS" font=bold size=120 tracking=-0.04 align=left x=1080 y=452 stagger=0.05 rise=120 lstart=0.5 ldur=0.6 lease=outquart
+text "{}%" font=bold size=96 align=left x=1080 y=618 fill=#ffc371
+  value 1:0 7:100 inoutcubic
+rect x=960 y=1072 w=1920 h=16 fill=#ff5f6d reveal=0
+  reveal 0:0 8:1

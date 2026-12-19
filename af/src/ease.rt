@@ -1,0 +1,177 @@
+//! Easing curves and keyframes. Everything is a pure function of time, so any
+//! frame renders on any thread, in any order.
+
+use crate::num;
+
+#[derive(Clone, Copy)]
+pub enum Curve {
+    Linear,
+    Quad,
+    Cubic,
+    Quart,
+    Expo,
+    Sine,
+    Back,
+    Elastic,
+    Bounce,
+    /// A CSS cubic-bezier(x1, y1, x2, y2).
+    Bezier(f64, f64, f64, f64),
+}
+
+/// Which end of the curve leads: `In` eases in, `Out` eases out.
+#[derive(Clone, Copy)]
+pub enum Side {
+    In,
+    Out,
+    Both,
+}
+
+#[derive(Clone, Copy)]
+pub struct Ease {
+    pub curve: Curve,
+    pub side: Side,
+}
+
+pub const LINEAR: Ease = Ease { curve: Curve::Linear, side: Side::In };
+/// Fast out, long soft landing: the Apple feel.
+pub const SNAP: Ease = Ease { curve: Curve::Bezier(0.16, 1.0, 0.3, 1.0), side: Side::In };
+
+/// `linear`, `snap`, `glide`, `elastic`, `bounce`, or a side (`in`, `out`,
+/// `inout`) followed by a curve (`quad`, the default, `cubic`, `quart`, `expo`,
+/// `sine`, `back`), as in `outback`.
+pub fn named(s: &str) -> Option<Ease> {
+    if s == "linear" {
+        return Some(LINEAR);
+    }
+    if s == "snap" {
+        return Some(SNAP);
+    }
+    if s == "glide" {
+        return Some(Ease { curve: Curve::Bezier(0.65, 0.0, 0.35, 1.0), side: Side::In });
+    }
+    if s == "elastic" {
+        return Some(Ease { curve: Curve::Elastic, side: Side::Out });
+    }
+    if s == "bounce" {
+        return Some(Ease { curve: Curve::Bounce, side: Side::Out });
+    }
+    let (side, rest) = if let Some(r) = s.strip_prefix("inout") {
+        (Side::Both, r)
+    } else if let Some(r) = s.strip_prefix("in") {
+        (Side::In, r)
+    } else if let Some(r) = s.strip_prefix("out") {
+        (Side::Out, r)
+    } else {
+        return None;
+    };
+    let curve = if rest == "" || rest == "quad" {
+        Curve::Quad
+    } else if rest == "cubic" {
+        Curve::Cubic
+    } else if rest == "quart" {
+        Curve::Quart
+    } else if rest == "expo" {
+        Curve::Expo
+    } else if rest == "sine" {
+        Curve::Sine
+    } else if rest == "back" {
+        Curve::Back
+    } else {
+        return None;
+    };
+    Some(Ease { curve, side })
+}
+
+pub fn clamp(v: f64, lo: f64, hi: f64) -> f64 {
+    if v > hi { hi } else if v > lo { v } else { lo }
+}
+
+/// The ease-in shape of a curve, 0 at 0 and 1 at 1.
+fn shape(c: Curve, t: f64) -> f64 {
+    match c {
+        Curve::Linear => t,
+        Curve::Quad => t * t,
+        Curve::Cubic => t * t * t,
+        Curve::Quart => t * t * t * t,
+        Curve::Expo => if t <= 0.0 { 0.0 } else { num::pow(2.0, 10.0 * t - 10.0) },
+        Curve::Sine => 1.0 - num::cos(t * 1.5707963267948966),
+        Curve::Back => t * t * (2.70158 * t - 1.70158),
+        Curve::Elastic => {
+            if t <= 0.0 || t >= 1.0 {
+                t
+            } else {
+                -num::pow(2.0, -10.0 * (1.0 - t)) * num::sin((0.925 - t) * 20.943951023931955)
+            }
+        }
+        Curve::Bounce => 1.0 - bounce(1.0 - t),
+        Curve::Bezier(x1, y1, x2, y2) => bezier(x1, y1, x2, y2, t),
+    }
+}
+
+fn bounce(t: f64) -> f64 {
+    let (n, d) = (7.5625, 2.75);
+    if t < 1.0 / d {
+        n * t * t
+    } else if t < 2.0 / d {
+        let u = t - 1.5 / d;
+        n * u * u + 0.75
+    } else if t < 2.5 / d {
+        let u = t - 2.25 / d;
+        n * u * u + 0.9375
+    } else {
+        let u = t - 2.625 / d;
+        n * u * u + 0.984375
+    }
+}
+
+/// Solves x for t by bisection, which has no failure modes, then gives y.
+fn bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
+    let (cx, cy) = (3.0 * x1, 3.0 * y1);
+    let (bx, by) = (3.0 * (x2 - x1) - cx, 3.0 * (y2 - y1) - cy);
+    let (ax, ay) = (1.0 - cx - bx, 1.0 - cy - by);
+    let (mut lo, mut hi, mut t) = (0.0, 1.0, x);
+    let mut i = 0;
+    while i < 40 {
+        let sx = ((ax * t + bx) * t + cx) * t;
+        if sx < x { lo = t; } else { hi = t; }
+        t = (lo + hi) / 2.0;
+        i += 1;
+    }
+    ((ay * t + by) * t + cy) * t
+}
+
+impl Ease {
+    pub fn at(self, t: f64) -> f64 {
+        let t = clamp(t, 0.0, 1.0);
+        match self.side {
+            Side::In => shape(self.curve, t),
+            Side::Out => 1.0 - shape(self.curve, 1.0 - t),
+            Side::Both => {
+                if t < 0.5 { shape(self.curve, 2.0 * t) / 2.0 } else { 1.0 - shape(self.curve, 2.0 - 2.0 * t) / 2.0 }
+            }
+        }
+    }
+}
+
+/// The value at `t` of keyframes (time, value): eased between neighbours, held
+/// before the first and after the last.
+pub fn keys(t: f64, keys: &Vec<f64>, ease: Ease) -> f64 {
+    let n = keys.len() / 2;
+    if n == 0 {
+        return 0.0;
+    }
+    if t <= keys[0] {
+        return keys[1];
+    }
+    let mut i = 1;
+    while i < n {
+        let (t1, v1) = (keys[2 * i], keys[2 * i + 1]);
+        if t <= t1 {
+            let (t0, v0) = (keys[2 * i - 2], keys[2 * i - 1]);
+            let p = if t1 > t0 { (t - t0) / (t1 - t0) } else { 1.0 };
+            return v0 + (v1 - v0) * ease.at(p);
+        }
+        i += 1;
+    }
+    keys[2 * n - 1]
+}

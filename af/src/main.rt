@@ -1,0 +1,485 @@
+//! af: motion graphics from a text file, drawn natively.
+//!
+//! Built for agents: each command is one call, prints JSON or writes a file
+//! you can look at, and every error names its line.
+
+mod ease;
+mod font;
+mod num;
+mod paint;
+mod png;
+mod scene;
+mod sound;
+
+use num::{fd, fl, narrow};
+use paint::Canvas;
+use scene::Scene;
+use std::io::Write;
+
+const HELP: &str = "af: motion graphics from a text file, drawn natively.
+
+  af check SCENE                  {\"ok\":true,...}, or the line that is wrong
+  af info SCENE                   size, fps, frames, pixel format, audio and clips, as JSON
+  af still SCENE SECONDS OUT.png  one frame of the graphics, to look at
+  af sheet SCENE OUT.png [N]      N frames across the whole video on one image (16)
+  af render SCENE [--from S] [--to S] [--threads N]
+                                  raw frames to stdout, in the format `af info` gives
+  af sound SCENE OUT.wav          the scene's sfx lines, synthesized
+  af ffmpeg SCENE OUT.mp4         the ffmpeg command that encodes `af render`: cuts
+                                  the clips together under the graphics and mixes all
+                                  the audio; writes OUT.mp4.sfx.wav first if the scene
+                                  has sfx lines
+
+  An MP4:  af render s.af | sh -c \"$(af ffmpeg s.af out.mp4)\"
+  The scene format is in AGENTS.md.";
+
+fn json(s: &str) -> String {
+    let mut o = String::from("\"");
+    for ch in s.chars() {
+        if ch == '"' {
+            o.push_str("\\\"");
+        } else if ch == '\\' {
+            o.push_str("\\\\");
+        } else if ch == '\n' {
+            o.push_str("\\n");
+        } else {
+            o.push(ch);
+        }
+    }
+    o.push('"');
+    o
+}
+
+fn quoted(s: &str) -> String {
+    format!("'{}'", s.replace("'", "'\\''"))
+}
+
+fn say(s: &str) {
+    let mut out = std::io::stdout();
+    let _ = out.write_all(s.as_bytes());
+    let _ = out.write_all(b"\n");
+    let _ = out.flush();
+}
+
+fn load(path: &str) -> Result<Scene, String> {
+    let src = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(_) => return Err(format!("can't read {}", path)),
+    };
+    let dir = match path.rfind("/") {
+        Some(i) => &path[..i],
+        None => "",
+    };
+    match scene::parse(&src, dir) {
+        Ok(s) => Ok(s),
+        Err(e) => Err(format!("{}: {}", path, e)),
+    }
+}
+
+fn write(path: &str, bytes: &Vec<u8>) -> Result<(), String> {
+    match std::fs::write(path, bytes) {
+        Ok(_) => Ok(()),
+        Err(_) => Err(format!("can't write {}", path)),
+    }
+}
+
+fn number(args: &Vec<String>, i: usize, what: &str) -> Result<f64, String> {
+    if i < args.len() {
+        if let Some(v) = num::parse(&args[i]) {
+            if v > -1.0e9 && v < 1.0e9 {
+                return Ok(v);
+            }
+        }
+    }
+    Err(format!("expected {} as argument {}", what, i))
+}
+
+fn frame_at(s: &Scene, seconds: f64) -> u32 {
+    num::cell(seconds * fd(s.fps as usize) + 0.5, 10000000) as u32
+}
+
+/// Draws frame `index`, averaging subframes across the shutter for motion blur.
+fn frame(s: &Scene, c: &mut Canvas, acc: &mut Vec<f32>, index: u32, see_through: bool) {
+    let t = fd(index as usize) / fd(s.fps as usize);
+    let n = s.blur_frames;
+    if n <= 1 {
+        scene::draw(s, c, t, see_through);
+        return;
+    }
+    if acc.len() != c.px.len() {
+        *acc = vec![0.0; c.px.len()];
+    }
+    let mut k = 0;
+    while k < n {
+        let dt = s.shutter * ((fd(k as usize) + 0.5) / fd(n as usize) - 0.5) / fd(s.fps as usize);
+        scene::draw(s, c, t + dt, see_through);
+        let (sum, px) = (&mut acc[..], &c.px[..]);
+        let mut i = 0;
+        while i < sum.len() {
+            sum[i] = if k == 0 { px[i] } else { sum[i] + px[i] };
+            i += 1;
+        }
+        k += 1;
+    }
+    let inv = 1.0 / fl(n as usize);
+    let (sum, px) = (&acc[..], &mut c.px[..]);
+    let mut i = 0;
+    while i < sum.len() {
+        px[i] = sum[i] * inv;
+        i += 1;
+    }
+}
+
+/// What each rendering thread owns.
+#[derive(Drop)]
+struct Worker {
+    canvas: Canvas,
+    acc: Vec<f32>,
+    bytes: Vec<u8>,
+}
+
+// Counted from /proc/cpuinfo: available_parallelism needs sched_getaffinity, which stage0 lacks.
+fn cores() -> usize {
+    let text = match std::fs::read("/proc/cpuinfo") {
+        Ok(b) => b,
+        Err(_) => return 4,
+    };
+    let key = b"processor";
+    let mut n = 0;
+    let mut i = 0;
+    while i + key.len() <= text.len() {
+        if (i == 0 || text[i - 1] == b'\n') && &text[i..i + key.len()] == key {
+            n += 1;
+        }
+        i += 1;
+    }
+    if n == 0 { 4 } else { n }
+}
+
+fn render(s: &Scene, args: &Vec<String>) -> Result<(), String> {
+    let (mut from, mut to) = (0, s.frames());
+    let mut threads = cores();
+    let mut i = 3;
+    while i < args.len() {
+        let v = number(args, i + 1, &args[i])?;
+        if args[i] == "--from" {
+            from = frame_at(s, v);
+        } else if args[i] == "--to" {
+            to = frame_at(s, v);
+            if to > s.frames() {
+                to = s.frames();
+            }
+        } else if args[i] == "--threads" {
+            threads = paint::cell(narrow(v), 256);
+        } else {
+            return Err(format!("unknown option `{}`", args[i]));
+        }
+        i += 2;
+    }
+    if threads == 0 {
+        threads = 1;
+    }
+    let mut workers: Vec<Worker> = Vec::new();
+    while workers.len() < threads {
+        workers.push(Worker { canvas: Canvas::new(s.width, s.height), acc: Vec::new(), bytes: Vec::new() });
+    }
+    let mut out = std::io::stdout();
+    let mut f = from;
+    while f < to {
+        let batch = if ((to - f) as usize) < threads { (to - f) as usize } else { threads };
+        std::thread::scope(|scope| {
+            let mut j = 0;
+            for w in workers.iter_mut() {
+                if j < batch {
+                    let index = f + j as u32;
+                    scope.spawn(move || {
+                        frame(s, &mut w.canvas, &mut w.acc, index, s.clips.len() > 0);
+                        w.canvas.bytes(&mut w.bytes, s.channels(), s.grain, index);
+                    });
+                }
+                j += 1;
+            }
+        });
+        let mut j = 0;
+        while j < batch {
+            if out.write_all(&workers[j].bytes).is_err() {
+                return Ok(());
+            }
+            j += 1;
+        }
+        f += batch as u32;
+    }
+    let _ = out.flush();
+    Ok(())
+}
+
+/// N frames from across the video, shrunk onto one image.
+fn sheet(s: &Scene, args: &Vec<String>) -> Result<(), String> {
+    let path = if args.len() > 3 { args[3].clone() } else { String::from("sheet.png") };
+    let n = if args.len() > 4 { num::cell(number(args, 4, "N")?, 400) } else { 16 };
+    let n = if n == 0 { 1 } else { n };
+    let mut cols = 1;
+    while cols * cols < n {
+        cols += 1;
+    }
+    let rows = (n + cols - 1) / cols;
+    let k = if s.width >= 960 { s.width / 480 } else { 1 };
+    let (tw, th) = (s.width / k, s.height / k);
+    let (sw, sh) = (cols * tw + (cols + 1) * 4, rows * th + (rows + 1) * 4);
+    let ch = if s.gray { 1 } else { 3 };
+    let mut img = vec![40u8; sw * sh * ch];
+    let mut c = Canvas::new(s.width, s.height);
+    let mut acc: Vec<f32> = Vec::new();
+    let mut bytes: Vec<u8> = Vec::new();
+    let total = if s.frames() > 0 { s.frames() } else { 1 };
+    let mut i = 0;
+    while i < n {
+        let index = num::cell((fd(i) + 0.5) / fd(n) * fd(total as usize), 10000000) as u32;
+        let index = if index < total { index } else { total - 1 };
+        frame(s, &mut c, &mut acc, index, false);
+        c.bytes(&mut bytes, ch, s.grain, index);
+        let (ox, oy) = (4 + (i % cols) * (tw + 4), 4 + (i / cols) * (th + 4));
+        let mut p = 0;
+        while p < tw * th * ch {
+            let (x, y, q) = ((p / ch) % tw, (p / ch) / tw, p % ch);
+            let mut sum = 0u32;
+            let mut d = 0;
+            while d < k * k {
+                sum += bytes[((y * k + d / k) * s.width + x * k + d % k) * ch + q] as u32;
+                d += 1;
+            }
+            img[((oy + y) * sw + ox + x) * ch + q] = (sum / (k * k) as u32) as u8;
+            p += 1;
+        }
+        i += 1;
+    }
+    write(&path, &png::encode(sw, sh, ch, &img))?;
+    say(&format!("{{\"ok\":true,\"file\":{},\"frames\":{}}}", json(&path), n));
+    Ok(())
+}
+
+/// Two hex digits for a channel in 0..1.
+fn hex(v: f32) -> String {
+    let n = num::cell(num::wide(v) * 255.0 + 0.5, 255);
+    let digits = b"0123456789abcdef";
+    let mut h = String::new();
+    h.push(digits[n / 16] as char);
+    h.push(digits[n % 16] as char);
+    h
+}
+
+/// The ffmpeg command that encodes `af render`. Clips are trimmed, timed,
+/// scaled to cover the frame and laid over the background in order, with
+/// alpha fades so overlaps crossfade; the graphics go on top. Their audio,
+/// the synthesized sfx and the audio lines are mixed.
+fn ffmpeg(s: &Scene, out: &str) -> Result<(), String> {
+    let (w, h, fps) = (s.width, s.height, s.fps);
+    let mut cmd = format!("ffmpeg -hide_banner -loglevel error -f rawvideo -pix_fmt {} -s {}x{} -r {} -i -", s.pix_fmt(), w, h, fps);
+    let mut inputs = 1;
+    let mut graph = String::new();
+    let mut sounds: Vec<String> = Vec::new();
+    if s.clips.len() > 0 {
+        graph.push_str(&format!(
+            "color=c=0x{}{}{}:s={}x{}:r={}:d={}[b0];",
+            hex(s.bg.r),
+            hex(s.bg.g),
+            hex(s.bg.b),
+            w,
+            h,
+            fps,
+            num::show(s.duration)
+        ));
+    }
+    let mut k = 0;
+    while k < s.clips.len() {
+        let c = &s.clips[k];
+        cmd.push_str(&format!(" -i {}", quoted(&c.path)));
+        let cut = if c.to > c.from { format!("start={}:end={}", num::show(c.from), num::show(c.to)) } else { format!("start={}", num::show(c.from)) };
+        let mut v = format!(
+            "[{}:v]trim={},setpts=(PTS-STARTPTS)/{}+{}/TB,scale={}:{}:force_original_aspect_ratio=increase,crop={}:{},setsar=1,fps={},format=yuva420p",
+            inputs,
+            cut,
+            num::show(c.speed),
+            num::show(c.at),
+            w,
+            h,
+            w,
+            h,
+            fps
+        );
+        let mut a = format!("[{}:a]atrim={},asetpts=PTS-STARTPTS", inputs, cut);
+        if c.speed != 1.0 {
+            a.push_str(&format!(",atempo={}", num::show(c.speed)));
+        }
+        if c.fade > 0.0 {
+            v.push_str(&format!(",fade=t=in:st={}:d={}:alpha=1", num::show(c.at), num::show(c.fade)));
+            a.push_str(&format!(",afade=t=in:d={}", num::show(c.fade)));
+            if let Some(end) = c.end() {
+                v.push_str(&format!(",fade=t=out:st={}:d={}:alpha=1", num::show(end - c.fade), num::show(c.fade)));
+                a.push_str(&format!(",afade=t=out:st={}:d={}", num::show(end - c.at - c.fade), num::show(c.fade)));
+            }
+        }
+        graph.push_str(&format!("{}[c{}];[b{}][c{}]overlay=eof_action=pass[b{}];", v, k, k, k, k + 1));
+        if c.volume > 0.0 {
+            let ms = num::cell(c.at * 1000.0, 100000000);
+            graph.push_str(&format!("{},adelay={}:all=1,volume={}[s{}];", a, ms, num::show(c.volume), sounds.len()));
+            sounds.push(format!("[s{}]", sounds.len()));
+        }
+        inputs += 1;
+        k += 1;
+    }
+    if s.sfx.len() > 0 {
+        let path = format!("{}.sfx.wav", out);
+        write(&path, &sound::wav(&sound::render(s)))?;
+        cmd.push_str(&format!(" -i {}", quoted(&path)));
+        graph.push_str(&format!("[{}:a]volume=1[s{}];", inputs, sounds.len()));
+        sounds.push(format!("[s{}]", sounds.len()));
+        inputs += 1;
+    }
+    let mut i = 0;
+    while i < s.audio.len() {
+        let ms = num::cell(s.audio[i].at * 1000.0, 100000000);
+        cmd.push_str(&format!(" -i {}", quoted(&s.audio[i].path)));
+        graph.push_str(&format!("[{}:a]adelay={}:all=1,volume={}[s{}];", inputs, ms, num::show(s.audio[i].volume), sounds.len()));
+        sounds.push(format!("[s{}]", sounds.len()));
+        inputs += 1;
+        i += 1;
+    }
+    let video = if s.clips.len() > 0 {
+        graph.push_str(&format!("[b{}][0:v]overlay=alpha=premultiplied:format=auto[v];", s.clips.len()));
+        "[v]"
+    } else {
+        "0:v"
+    };
+    if sounds.len() > 0 {
+        graph.push_str(&format!("{}amix=inputs={}:normalize=0,alimiter=limit=0.95[out];", sounds.concat(), sounds.len()));
+    }
+    if graph.len() > 0 {
+        graph.pop();
+        cmd.push_str(&format!(" -filter_complex {} -map {}", quoted(&graph), video));
+        if sounds.len() > 0 {
+            cmd.push_str(" -map [out] -c:a aac -b:a 192k");
+        }
+    }
+    cmd.push_str(&format!(
+        " -c:v libx264 -preset faster -crf 16 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -t {} -movflags +faststart -y {}",
+        num::show(s.duration),
+        quoted(out)
+    ));
+    say(&cmd);
+    Ok(())
+}
+
+fn run(args: &Vec<String>) -> Result<(), String> {
+    let cmd = if args.len() > 1 { args[1].as_str() } else { "help" };
+    if cmd == "help" || cmd == "--help" || args.len() < 3 {
+        say(HELP);
+        return Ok(());
+    }
+    let s = load(&args[2])?;
+    if cmd == "check" {
+        let mut texts = 0;
+        let mut i = 0;
+        while i < s.nodes.len() {
+            if s.nodes[i].kind == scene::TEXT {
+                texts += 1;
+            }
+            i += 1;
+        }
+        say(&format!(
+            "{{\"ok\":true,\"elements\":{},\"texts\":{},\"fonts\":{},\"audio\":{},\"sfx\":{},\"clips\":{},\"seconds\":{},\"frames\":{}}}",
+            s.nodes.len(),
+            texts,
+            s.fonts.len(),
+            s.audio.len(),
+            s.sfx.len(),
+            s.clips.len(),
+            num::show(s.duration),
+            s.frames()
+        ));
+    } else if cmd == "info" {
+        let mut audio = String::new();
+        let mut i = 0;
+        while i < s.audio.len() {
+            if i > 0 {
+                audio.push(',');
+            }
+            audio.push_str(&format!("{{\"path\":{},\"at\":{},\"volume\":{}}}", json(&s.audio[i].path), num::show(s.audio[i].at), num::show(s.audio[i].volume)));
+            i += 1;
+        }
+        let mut clips = String::new();
+        let mut i = 0;
+        while i < s.clips.len() {
+            let c = &s.clips[i];
+            if i > 0 {
+                clips.push(',');
+            }
+            let end = match c.end() {
+                Some(e) => num::show(e),
+                None => String::from("null"),
+            };
+            clips.push_str(&format!(
+                "{{\"path\":{},\"at\":{},\"end\":{},\"from\":{},\"speed\":{}}}",
+                json(&c.path),
+                num::show(c.at),
+                end,
+                num::show(c.from),
+                num::show(c.speed)
+            ));
+            i += 1;
+        }
+        say(&format!(
+            "{{\"width\":{},\"height\":{},\"fps\":{},\"frames\":{},\"seconds\":{},\"pix_fmt\":\"{}\",\"audio\":[{}],\"clips\":[{}],\"sfx\":{}}}",
+            s.width,
+            s.height,
+            s.fps,
+            s.frames(),
+            num::show(s.duration),
+            s.pix_fmt(),
+            audio,
+            clips,
+            s.sfx.len()
+        ));
+    } else if cmd == "still" {
+        let t = number(args, 3, "SECONDS")?;
+        let path = if args.len() > 4 { args[4].clone() } else { String::from("still.png") };
+        let mut c = Canvas::new(s.width, s.height);
+        let mut acc: Vec<f32> = Vec::new();
+        let mut bytes: Vec<u8> = Vec::new();
+        frame(&s, &mut c, &mut acc, frame_at(&s, t), false);
+        c.bytes(&mut bytes, if s.gray { 1 } else { 3 }, s.grain, 0);
+        write(&path, &png::encode(s.width, s.height, if s.gray { 1 } else { 3 }, &bytes))?;
+        say(&format!("{{\"ok\":true,\"file\":{},\"seconds\":{}}}", json(&path), num::show(t)));
+    } else if cmd == "sheet" {
+        sheet(&s, args)?;
+    } else if cmd == "render" {
+        render(&s, args)?;
+    } else if cmd == "sound" {
+        let path = if args.len() > 3 { args[3].clone() } else { String::from("sound.wav") };
+        write(&path, &sound::wav(&sound::render(&s)))?;
+        say(&format!("{{\"ok\":true,\"file\":{},\"sfx\":{}}}", json(&path), s.sfx.len()));
+    } else if cmd == "ffmpeg" {
+        if args.len() < 4 {
+            return Err(String::from("write af ffmpeg SCENE OUT.mp4"));
+        }
+        ffmpeg(&s, &args[3])?;
+    } else {
+        return Err(format!("unknown command `{}`; try `af help`", cmd));
+    }
+    Ok(())
+}
+
+fn main() -> u8 {
+    let mut args: Vec<String> = Vec::new();
+    let mut it = std::env::args();
+    while let Some(a) = it.next() {
+        args.push(a);
+    }
+    match run(&args) {
+        Ok(()) => 0,
+        Err(e) => {
+            say(&format!("{{\"ok\":false,\"error\":{}}}", json(&e)));
+            1
+        }
+    }
+}
