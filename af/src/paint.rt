@@ -377,14 +377,15 @@ impl Canvas {
         }
     }
 
-    pub fn clear(&mut self, c: Color) {
+    /// Fills with `c` at alpha `a`, premultiplied.
+    pub fn clear(&mut self, c: Color, a: f32) {
         let px = &mut self.px[..];
         let mut i = 0;
         while i + 3 < px.len() {
-            px[i] = c.r;
-            px[i + 1] = c.g;
-            px[i + 2] = c.b;
-            px[i + 3] = 1.0;
+            px[i] = c.r * a;
+            px[i + 1] = c.g * a;
+            px[i + 2] = c.b * a;
+            px[i + 3] = a;
             i += 4;
         }
         self.tf = IDENTITY;
@@ -627,9 +628,11 @@ impl Canvas {
         }
     }
 
-    /// Writes 8-bit gray or RGB with a 4x4 ordered dither, plus grain.
-    pub fn bytes(&self, out: &mut Vec<u8>, gray_only: bool, grain: f32, seed: u32) {
-        let ch = if gray_only { 1 } else { 3 };
+    /// Writes `ch` bytes a pixel, 8-bit gray (1), RGB (3) or premultiplied
+    /// RGBA (4), with a 4x4 ordered dither and, except for RGBA, grain.
+    pub fn bytes(&self, out: &mut Vec<u8>, ch: usize, grain: f32, seed: u32) {
+        let gray_only = ch == 1;
+        let grain = if ch == 4 { 0.0 } else { grain };
         if out.len() != self.w * self.h * ch {
             out.clear();
             out.resize(self.w * self.h * ch, 0);
@@ -650,7 +653,7 @@ impl Canvas {
                 let i = y * w + x;
                 let p = i * 4;
                 // Without grain, a pixel equal to the one four to its left (same dither phase) gets the same bytes.
-                if grain == 0.0 && x >= 4 && px[p] == px[p - 16] && px[p + 1] == px[p - 15] && px[p + 2] == px[p - 14] {
+                if grain == 0.0 && x >= 4 && px[p] == px[p - 16] && px[p + 1] == px[p - 15] && px[p + 2] == px[p - 14] && px[p + 3] == px[p - 13] {
                     let mut c = 0;
                     while c < ch {
                         o[i * ch + c] = o[(i - 4) * ch + c];
@@ -662,6 +665,16 @@ impl Canvas {
                     let d = dither[x & 3] + g;
                     if gray_only {
                         o[i] = byte(0.2126 * px[p] + 0.7152 * px[p + 1] + 0.0722 * px[p + 2] + d);
+                    } else if ch == 4 {
+                        // Premultiplied: no channel may pass alpha, dither or not.
+                        let a = byte(px[p + 3]);
+                        let mut k = 0;
+                        while k < 3 {
+                            let v = byte(px[p + k] + d);
+                            o[i * 4 + k] = if v > a { a } else { v };
+                            k += 1;
+                        }
+                        o[i * 4 + 3] = a;
                     } else {
                         o[i * 3] = byte(px[p] + d);
                         o[i * 3 + 1] = byte(px[p + 1] + d);

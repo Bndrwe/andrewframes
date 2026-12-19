@@ -11,7 +11,7 @@ af sheet scene.af sheet.png 24    # look at the whole film at once
 af render scene.af | sh -c "$(af ffmpeg scene.af out.mp4)"
 ```
 
-Write, `check`, look at a `sheet`, fix, repeat. Each command is one call with no server, no browser and no state. Errors name the line.
+Write, `check`, look at a `sheet`, fix, repeat. `tools/test.sh` checks that af itself works. Each command is one call with no server, no browser and no state. Errors name the line.
 
 ## Shape of a file
 
@@ -37,6 +37,7 @@ circle x=960 y=700 r=13
 | `font NAME=path.ttf` | TrueType font. Paths are relative to the scene file. The first font is the default |
 | `audio path.wav at=S volume=1` | a sound file, mixed in by the command `af ffmpeg` prints |
 | `sfx KIND at=S gain=1 f= len= to=` | a sound af makes itself (see Sound) |
+| `clip path.mp4 at=S from= to= speed=1 volume=1 fade=0` | a piece of footage on the timeline (see Editing) |
 | `include path.af` | splices another file here, indented to where the `include` sits |
 
 ## Elements
@@ -114,9 +115,36 @@ On text, `stagger=0.03 rise=40` brings letters in one by one, each rising 40 px 
 
 `gain` scales each. The mix is only turned down if it would clip.
 
+## Editing footage
+
+`clip` lines put video files on the timeline. Every element in the file is drawn over them, so titles, lower thirds, counters and transitions are the same elements as in motion graphics.
+
+```
+video 1920x1080 fps=30 duration=6
+clip a.mp4 at=0 from=1 to=4.5 fade=0.5
+clip b.mp4 at=3 from=0 to=6 speed=2 fade=0.5 volume=0.5
+text "Lower third" size=56 align=left x=110 y=930 from=0.6 to=5.5
+```
+
+| option | meaning | default |
+|---|---|---|
+| `at` | where the clip starts on the timeline, seconds | 0 |
+| `from`, `to` | the part of the source file to use, seconds into it | 0, the file's end |
+| `speed` | 0.5 to 100. `speed=2` plays twice as fast, its sound too | 1 |
+| `volume` | the clip's own sound. Use `volume=0` for a file with no audio track | 1 |
+| `fade` | fade in and out, seconds. Two clips that overlap by `fade` crossfade | 0 |
+
+- Later `clip` lines sit on top of earlier ones. Where no clip is on screen you see `bg`.
+- Footage is scaled to fill the frame and cropped to fit.
+- With clips, af renders the graphics with a transparent background (`af info` shows `"pix_fmt":"rgba"`) and `af ffmpeg` composites everything. `grain`, `vignette` and `gray` apply only to films without clips.
+- `af still` and `af sheet` show the graphics layer alone. To see a composited moment, render and grab it: `ffmpeg -ss 3.2 -i out.mp4 -frames:v 1 f.png`.
+- Clip paths are relative to the scene file, like font paths.
+- Use the clip's `to` (with `from` and `speed`) to know where it ends: the clip covers `at` to `at + (to - from) / speed`. `af info` lists each clip's `end`.
+
 ## Tips that save a render
 
 - Use `af sheet` before `af render`. A 30 s film sheets in seconds.
 - Motion blur multiplies render time by `motionblur`. Keep it at 1 while iterating.
 - Big blurred layers are the slowest thing. Fade them out instead of leaving them at opacity 0.
 - Reach for `repeat`, `burst` and `rays` before writing elements out by hand.
+- For an edit, iterate on a low `fps` and a short `duration` first; footage decoding is ffmpeg's cost, not af's.

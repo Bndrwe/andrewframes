@@ -124,6 +124,26 @@ pub struct Audio {
     pub volume: f64,
 }
 
+/// A piece of footage on the timeline: source seconds `from`..`to` (0: to its
+/// end) shown from `at`, at `speed`, fading over `fade` seconds at each end.
+#[derive(Drop)]
+pub struct Clip {
+    pub path: String,
+    pub at: f64,
+    pub from: f64,
+    pub to: f64,
+    pub speed: f64,
+    pub volume: f64,
+    pub fade: f64,
+}
+
+impl Clip {
+    /// When it leaves the timeline, if its end is known.
+    pub fn end(&self) -> Option<f64> {
+        if self.to > self.from { Some(self.at + (self.to - self.from) / self.speed) } else { None }
+    }
+}
+
 /// A synthesized sound: which, when, how loud, its pitch, length and end.
 #[derive(Clone, Copy)]
 pub struct Sfx {
@@ -155,9 +175,20 @@ pub struct Scene {
     roots: Vec<usize>,
     pub audio: Vec<Audio>,
     pub sfx: Vec<Sfx>,
+    pub clips: Vec<Clip>,
 }
 
 impl Scene {
+    /// Bytes per pixel that `render` writes: 4 (premultiplied RGBA, to lay
+    /// over footage) when there are clips, else 1 for gray or 3.
+    pub fn channels(&self) -> usize {
+        if self.clips.len() > 0 { 4 } else if self.gray { 1 } else { 3 }
+    }
+
+    pub fn pix_fmt(&self) -> &str {
+        if self.clips.len() > 0 { "rgba" } else if self.gray { "gray" } else { "rgb24" }
+    }
+
     pub fn frames(&self) -> u32 {
         num::cell(self.duration * fd(self.fps as usize) + 0.5, 10000000) as u32
     }
@@ -290,6 +321,7 @@ pub fn parse(src: &str, dir: &str) -> Result<Scene, String> {
         roots: Vec::new(),
         audio: Vec::new(),
         sfx: Vec::new(),
+        clips: Vec::new(),
     };
     let mut open: Vec<usize> = Vec::new();
     lines(&mut s, &mut open, src, dir, 0)?;
@@ -400,6 +432,45 @@ fn line(s: &mut Scene, open: &mut Vec<usize>, raw: &str, dir: &str) -> Result<()
     if head == "sfx" {
         return sfx(s, &t);
     }
+    if head == "clip" {
+        let usage = "write clip PATH at=S [from=S to=S speed=1 volume=1 fade=S]";
+        if t.len() < 2 {
+            return Err(String::from(usage));
+        }
+        let mut c = Clip { path: path_in(dir, &t[1]), at: 0.0, from: 0.0, to: 0.0, speed: 1.0, volume: 1.0, fade: 0.0 };
+        let mut i = 2;
+        while i < t.len() {
+            let (k, v) = match pair(&t[i]) {
+                Some(p) => p,
+                None => return Err(String::from(usage)),
+            };
+            let v = num(v, k)?;
+            if k == "at" {
+                c.at = v;
+            } else if k == "from" {
+                c.from = v;
+            } else if k == "to" {
+                c.to = v;
+            } else if k == "speed" {
+                c.speed = v;
+            } else if k == "volume" {
+                c.volume = v;
+            } else if k == "fade" {
+                c.fade = v;
+            } else {
+                return Err(format!("clip has no `{}`; {}", k, usage));
+            }
+            i += 1;
+        }
+        if !(c.speed >= 0.5 && c.speed <= 100.0) {
+            return Err(String::from("clip speed goes from 0.5 to 100"));
+        }
+        if c.at < 0.0 || c.from < 0.0 || c.fade < 0.0 || (c.to != 0.0 && c.to <= c.from) {
+            return Err(String::from("clip times are seconds from 0, and to= comes after from="));
+        }
+        s.clips.push(c);
+        return Ok(());
+    }
     if let Some(kind) = index_of(&KINDS, head) {
         return element(s, open, &t, kind, indent);
     }
@@ -407,7 +478,7 @@ fn line(s: &mut Scene, open: &mut Vec<usize>, raw: &str, dir: &str) -> Result<()
         return track(s, &t, p, indent);
     }
     Err(format!(
-        "unknown `{}`. A line starts with video, font, audio, sfx, include, an element ({}), or a property to animate",
+        "unknown `{}`. A line starts with video, font, audio, sfx, clip, include, an element ({}), or a property to animate",
         head,
         KINDS.join(" ")
     ))
@@ -680,15 +751,17 @@ impl Node {
 }
 
 /// Draws the scene at `t` seconds.
-pub fn draw(s: &Scene, c: &mut Canvas, t: f64) {
-    c.clear(s.bg);
+/// Draws the scene at `t`. Over footage (`see_through`) the background stays
+/// transparent and the vignette is left to the footage.
+pub fn draw(s: &Scene, c: &mut Canvas, t: f64, see_through: bool) {
+    c.clear(s.bg, if see_through { 0.0 } else { 1.0 });
     let w = When { t, copy: 0.0, dt: 0.0 };
     let mut i = 0;
     while i < s.roots.len() {
         node(s, c, s.roots[i], w);
         i += 1;
     }
-    if s.vignette > 0.0 {
+    if s.vignette > 0.0 && !see_through {
         c.vignette(s.vignette);
     }
 }

@@ -47,6 +47,23 @@ The frame at 3 s from each, HyperFrames on the left, andrewframes on the right:
 
 ![HyperFrames vs andrewframes](bench/compare.png)
 
+## Editing
+
+af also cuts footage. `clip` lines put video files on the timeline with trims, speed changes, crossfades and their own sound, and every af element is drawn on top: titles, lower thirds, counters. af renders the graphics with a transparent background and `af ffmpeg` writes the one ffmpeg command that composites and mixes it all.
+
+```
+clip a.mp4 at=0 from=1 to=4.5 fade=0.5
+clip b.mp4 at=3 from=0 to=6 speed=2 fade=0.5 volume=0.5
+```
+
+[`examples/edit.af`](examples/edit.af) is a full edit. Details in [AGENTS.md](AGENTS.md#editing-footage).
+
+## Harness
+
+- [`AGENTS.md`](AGENTS.md): the whole format, for agents.
+- [`skills/andrewframes/SKILL.md`](skills/andrewframes/SKILL.md): a skill an agent loads to make motion graphics or edit video with af.
+- `tools/test.sh [af]`: end-to-end test of every command, including a real edit checked pixel by pixel.
+
 ## 100% Rattle
 
 Every source file is plain Rattle (`.rt`, no Rust dialect), and `tools/build.sh` compiles it with Rattle's `reference/stage0/stage0.sh`, which needs only AnTT, Bash and the GNU tools. No rustc, no Cargo, no C.
@@ -70,7 +87,9 @@ af/src/       the renderer, all Rattle
 launch/       the launch film (launch.af) and its voiceover
 bench/        the benchmark scene in both formats and run.sh
 assets/fonts/ Inter Display (SIL OFL)
-tools/        build.sh
+examples/     edit.af, an edit of two clips with graphics
+skills/       the agent skill
+tools/        build.sh, test.sh
 ```
 
 ## Building
