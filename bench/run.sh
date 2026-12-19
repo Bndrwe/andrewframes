@@ -9,7 +9,8 @@
 # fastest path (HeadlessExperimental.beginFrame).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-af=${1:-$here/../build/af}
+af=${1:-$here/../build/af-o3}
+[ -x "$af" ] || af=$here/../build/af
 runs=${2:-3}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

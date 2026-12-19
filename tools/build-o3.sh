@@ -7,7 +7,7 @@
 # build/stage2/rattle or build/stage3/rattle part way). It compiles Rattle's
 # library and af the way bootstrap.sh compiles the compiler: each crate's
 # bodies and interfaces, then each object at O3 with the bodies of every crate
-# below it, then a link. No Bazel. No proofs are checked (--unproved).
+# below it, then an unproved link. No Bazel.
 set -euo pipefail
 rattle=$(cd "${1:?usage: tools/build-o3.sh RATTLE_CHECKOUT COMPILER}" && pwd)/rattle
 [ -d "$rattle/library" ] || rattle=$(dirname "$rattle")
@@ -31,7 +31,7 @@ crates=(
 )
 
 step() { # NAME STEP ARGUMENT..
-  "$compiler" "$2" --unproved --library-crates $libs --crate-name "$1" --output "$out/$1.$2" "${@:3}"
+  "$compiler" "$2" --library-crates $libs --crate-name "$1" --output "$out/$1.$2" "${@:3}"
 }
 
 source_step() { # NAME ROOT STEP DEPS..
@@ -48,7 +48,7 @@ for c in "${crates[@]}"; do
   set -- $c
   [ -f "$out/$1.bodies" ] && [ -f "$out/$1.interface" ] && [ -f "$out/$1.codegen-interface" ] && continue
   echo "  $1" >&2
-  source_step "$@" bodies &
+  source_step "$1" "$2" bodies "${@:3}" &
   b=$!
   source_step "$1" "$2" interface "${@:3}" &
   i=$!
@@ -69,7 +69,7 @@ for c in "${crates[@]}"; do
 done
 
 echo "link" >&2
-step af link "$out"/*.object
+step af link --unproved "$out"/*.object
 mv -f "$out/af.link" "$root/build/af-o3"
 chmod +x "$root/build/af-o3"
 ls -l "$root/build/af-o3"
