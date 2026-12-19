@@ -4,14 +4,14 @@ font serif=fonts/LiberationSerif-Regular.ttf
 font bold=fonts/LiberationSerif-Bold.ttf
 font italic=fonts/LiberationSerif-Italic.ttf
 
-text "andrewframes: Motion Graphics in 2.8 MB of Rattle" font=bold size=54 x=800 y=150 fill=0
+text "andrewframes: Motion Graphics in 3.0 MB of Rattle" font=bold size=54 x=800 y=150 fill=0
 text "github.com/Bndrwe/andrewframes" font=italic size=30 x=800 y=225 fill=0.25
 text "December 2026" font=serif size=28 x=800 y=270 fill=0.25
 
 text "Abstract" font=bold size=32 x=800 y=380 fill=0
 text "We present andrewframes, a motion graphics renderer that turns a plain text scene" font=serif size=31 align=left x=200 y=450 fill=0
 text "into video with no browser, no JavaScript and no dependencies. It is written entirely" font=serif size=31 align=left x=200 y=495 fill=0
-text "in Rattle and compiled by Rattle's own bootstrap compiler. The binary is 2.8 MB, 146x" font=serif size=31 align=left x=200 y=540 fill=0
+text "in Rattle and compiled by Rattle's own bootstrap compiler. The binary is 3.0 MB, 138x" font=serif size=31 align=left x=200 y=540 fill=0
 text "smaller than HyperFrames with its headless Chrome, needs zero packages, and a scene" font=serif size=31 align=left x=200 y=585 fill=0
 text "takes 3x fewer bytes for an agent to write. The bootstrap compiler does not optimize," font=serif size=31 align=left x=200 y=630 fill=0
 text "so rendering is currently 6.3x slower; we report this alongside the gains." font=serif size=31 align=left x=200 y=675 fill=0

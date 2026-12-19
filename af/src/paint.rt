@@ -358,6 +358,13 @@ pub struct Canvas {
     polys: Vec<Vec<f32>>,
     below: Vec<Vec<f32>>,
     spare: Vec<Vec<f32>>,
+    // The box drawn into since the innermost layer began (x0, y0, x1, y1), and
+    // the boxes of the layers below. Spare buffers are kept all zero.
+    dirty: (usize, usize, usize, usize),
+    marks: Vec<(usize, usize, usize, usize)>,
+    // A whole frame of the last clear color, copied in one block.
+    blank: Vec<f32>,
+    blank_of: (f32, f32, f32, f32),
     pub tf: Transform,
     pub opacity: f32,
 }
@@ -367,11 +374,15 @@ impl Canvas {
         Canvas {
             w,
             h,
-            px: vec![0.0; w * h * 4],
+            px: zeros(w * h * 4),
             acc: Vec::new(),
             polys: Vec::new(),
             below: Vec::new(),
             spare: Vec::new(),
+            dirty: (0, 0, w, h),
+            marks: Vec::new(),
+            blank: Vec::new(),
+            blank_of: (0.0, 0.0, 0.0, 0.0),
             tf: IDENTITY,
             opacity: 1.0,
         }
@@ -379,17 +390,26 @@ impl Canvas {
 
     /// Fills with `c` at alpha `a`, premultiplied.
     pub fn clear(&mut self, c: Color, a: f32) {
-        let px = &mut self.px[..];
-        let mut i = 0;
-        while i + 3 < px.len() {
-            px[i] = c.r * a;
-            px[i + 1] = c.g * a;
-            px[i + 2] = c.b * a;
-            px[i + 3] = a;
-            i += 4;
+        let (r, g, b) = (c.r * a, c.g * a, c.b * a);
+        let n = self.px.len();
+        if self.blank.len() != n || self.blank_of != (r, g, b, a) {
+            self.blank = tiled(n, &[r, g, b, a]);
+            self.blank_of = (r, g, b, a);
         }
+        self.px.copy_from_slice(&self.blank);
         self.tf = IDENTITY;
         self.opacity = 1.0;
+        // Nothing is drawn over the clear color yet.
+        self.dirty = (0, 0, 0, 0);
+    }
+
+    /// Marks the whole frame as drawn on, after changing pixels directly.
+    pub fn touch_all(&mut self) {
+        self.dirty = (0, 0, self.w, self.h);
+    }
+
+    fn touch(&mut self, x0: usize, y0: usize, x1: usize, y1: usize) {
+        self.dirty = union(self.dirty, (x0, y0, x1, y1));
     }
 
     /// Accumulates the path's signed area. Gives the device box it touched:
@@ -428,7 +448,7 @@ impl Canvas {
         let (bw, bh) = (ex - bx, ey - by);
         let stride = bw + 3;
         if self.acc.len() < stride * (bh + 1) {
-            self.acc.resize(stride * (bh + 1), 0.0);
+            self.acc = zeros(stride * (bh + 1));
         }
         let xmax = fl(bw) + 1.0;
         let (fx, fy) = (fl(bx), fl(by));
@@ -457,6 +477,7 @@ impl Canvas {
             Some(b) => b,
             None => return,
         };
+        self.touch(x0, y0, x0 + bw, y0 + bh);
         let stride = bw + 3;
         let op = self.opacity;
         // Gradients in device space: t = (p - a) . d * inv for linear; distance / r for radial.
@@ -489,39 +510,131 @@ impl Canvas {
             }
         }
         let (w, acc, px) = (self.w, &mut self.acc[..], &mut self.px[..]);
+        let (r0, g0, b0) = (c0.r, c0.g, c0.b);
+        let (dr, dg, db) = (c1.r - c0.r, c1.g - c0.g, c1.b - c0.b);
+        if kind == 2 {
+            // Radial, in its own loop so no pixel tests the paint's kind.
+            let mut row = 0;
+            let mut yy = fl(y0) + 0.5;
+            while row < bh {
+                let a0 = row * stride;
+                let mut p = ((y0 + row) * w + x0) * 4;
+                let mut s = 0.0f32;
+                let mut xx = fl(x0) + 0.5;
+                let ry = (yy - ay) * (yy - ay);
+                let mut e1 = xx - ax;
+                let mut d1 = root(e1 * e1 + ry);
+                let (mut d, mut step, mut near, mut next) = (0.0f32, 0.0f32, false, 0);
+                let mut col = 0;
+                while col < bw {
+                    if col == next {
+                        d = d1;
+                        e1 += 16.0;
+                        d1 = root(e1 * e1 + ry);
+                        near = d < 32.0 || d1 < 32.0;
+                        step = (d1 - d) * 0.0625;
+                        next = col + 16;
+                    } else if near {
+                        d = root((xx - ax) * (xx - ax) + ry);
+                    } else {
+                        d += step;
+                    }
+                    let e = acc[a0 + col];
+                    if e != 0.0 {
+                        s += e;
+                        acc[a0 + col] = 0.0;
+                    }
+                    let cov = if s < 0.0 { -s } else { s };
+                    if cov > 0.0005 {
+                        let t = d * inv;
+                        let t = if t > 1.0 { 1.0 } else { t };
+                        let (r, g, b) = (r0 + dr * t, g0 + dg * t, b0 + db * t);
+                        let a = (if cov > 1.0 { 1.0 } else { cov }) * op;
+                        if a > 0.99999 {
+                            px[p] = r;
+                            px[p + 1] = g;
+                            px[p + 2] = b;
+                            px[p + 3] = 1.0;
+                        } else {
+                            let k = 1.0 - a;
+                            px[p] = r * a + px[p] * k;
+                            px[p + 1] = g * a + px[p + 1] * k;
+                            px[p + 2] = b * a + px[p + 2] * k;
+                            px[p + 3] = a + px[p + 3] * k;
+                        }
+                    }
+                    p += 4;
+                    xx += 1.0;
+                    col += 1;
+                }
+                acc[a0 + bw] = 0.0;
+                acc[a0 + bw + 1] = 0.0;
+                acc[a0 + bw + 2] = 0.0;
+                yy += 1.0;
+                row += 1;
+            }
+            return;
+        }
         let mut row = 0;
         let mut yy = fl(y0) + 0.5;
         while row < bh {
             let a0 = row * stride;
-            let p0 = ((y0 + row) * w + x0) * 4;
+            let mut p = ((y0 + row) * w + x0) * 4;
             let mut s = 0.0f32;
             let mut xx = fl(x0) + 0.5;
+            let ry = (yy - ay) * (yy - ay);
+            // Radial: the distance is exact every 16 pixels and linear between,
+            // off by under 1/4 of a level 32 px or more from the center.
+            let mut e1 = xx - ax;
+            let mut d1 = if kind == 2 { root(e1 * e1 + ry) } else { 0.0 };
+            let (mut d, mut step, mut near, mut next) = (0.0f32, 0.0f32, false, 0);
             let mut col = 0;
             while col < bw {
-                s += acc[a0 + col];
-                acc[a0 + col] = 0.0;
+                if kind == 2 {
+                    if col == next {
+                        d = d1;
+                        e1 += 16.0;
+                        d1 = root(e1 * e1 + ry);
+                        near = d < 32.0 || d1 < 32.0;
+                        step = (d1 - d) * 0.0625;
+                        next = col + 16;
+                    } else if near {
+                        d = root((xx - ax) * (xx - ax) + ry);
+                    } else {
+                        d += step;
+                    }
+                }
+                let e = acc[a0 + col];
+                if e != 0.0 {
+                    s += e;
+                    acc[a0 + col] = 0.0;
+                }
                 let cov = if s < 0.0 { -s } else { s };
                 if cov > 0.0005 {
-                    let (mut r, mut g, mut b) = (c0.r, c0.g, c0.b);
+                    let (mut r, mut g, mut b) = (r0, g0, b0);
                     if kind != 0 {
-                        let t = if kind == 1 {
-                            ((xx - ax) * dx + (yy - ay) * dy) * inv
-                        } else {
-                            root((xx - ax) * (xx - ax) + (yy - ay) * (yy - ay)) * inv
-                        };
+                        let t = if kind == 2 { d * inv } else { ((xx - ax) * dx + (yy - ay) * dy) * inv };
                         let t = if t > 1.0 { 1.0 } else if t > 0.0 { t } else { 0.0 };
-                        r += (c1.r - r) * t;
-                        g += (c1.g - g) * t;
-                        b += (c1.b - b) * t;
+                        r += dr * t;
+                        g += dg * t;
+                        b += db * t;
                     }
                     let a = (if cov > 1.0 { 1.0 } else { cov }) * op;
-                    let k = 1.0 - a;
-                    let p = p0 + col * 4;
-                    px[p] = r * a + px[p] * k;
-                    px[p + 1] = g * a + px[p + 1] * k;
-                    px[p + 2] = b * a + px[p + 2] * k;
-                    px[p + 3] = a + px[p + 3] * k;
+                    // Coverage sums to 1 only within rounding: that is opaque too.
+                    if a > 0.99999 {
+                        px[p] = r;
+                        px[p + 1] = g;
+                        px[p + 2] = b;
+                        px[p + 3] = 1.0;
+                    } else {
+                        let k = 1.0 - a;
+                        px[p] = r * a + px[p] * k;
+                        px[p + 1] = g * a + px[p + 1] * k;
+                        px[p + 2] = b * a + px[p + 2] * k;
+                        px[p + 3] = a + px[p + 3] * k;
+                    }
                 }
+                p += 4;
                 xx += 1.0;
                 col += 1;
             }
@@ -536,75 +649,117 @@ impl Canvas {
     /// Starts drawing into a fresh transparent buffer.
     pub fn layer(&mut self) {
         let n = self.w * self.h * 4;
-        let mut fresh = match self.spare.pop() {
+        let fresh = match self.spare.pop() {
             Some(b) => b,
-            None => vec![0.0; n],
+            None => zeros(n),
         };
-        let f = &mut fresh[..];
-        let mut i = 0;
-        while i < n {
-            f[i] = 0.0;
-            i += 1;
-        }
         let under = std::mem::replace(&mut self.px, fresh);
         self.below.push(under);
+        self.marks.push(self.dirty);
+        self.dirty = (0, 0, 0, 0);
     }
 
     /// Ends the innermost layer: blurs it, keeps it only inside `mask` (drawn
     /// with the current transform) and lays it over what is below at `opacity`.
+    /// Only the box the layer drew into is visited.
     pub fn unlayer(&mut self, opacity: f32, blur: f32, mask: Option<&Path>) {
         let under = match self.below.pop() {
             Some(b) => b,
             None => return,
         };
+        let outer = match self.marks.pop() {
+            Some(d) => d,
+            None => (0, 0, self.w, self.h),
+        };
         let mut top = std::mem::replace(&mut self.px, under);
-        if blur > 0.5 {
-            blur_rgba(&mut top[..], self.w, self.h, blur);
+        let (w, h) = (self.w, self.h);
+        let mut bx = self.dirty;
+        if blur > 0.5 && bx.0 < bx.2 {
+            blur_rgba(&mut top[..], w, h, blur);
+            bx = (0, 0, w, h);
         }
-        let n = self.w * self.h;
+        // The mask's coverage, over the mask's own box.
         let mut keep: Vec<f32> = Vec::new();
-        if let Some(m) = mask {
-            keep = vec![0.0; n];
-            if let Some((x0, y0, bw, bh)) = self.raster(m) {
-                let (stride, w, acc, kept) = (bw + 3, self.w, &mut self.acc[..], &mut keep[..]);
-                let mut row = 0;
-                while row < bh {
-                    let mut s = 0.0f32;
-                    let mut col = 0;
-                    while col < bw + 3 {
-                        let a = row * stride + col;
-                        s += acc[a];
-                        acc[a] = 0.0;
-                        if col < bw {
-                            let v = if s < 0.0 { -s } else { s };
-                            kept[(y0 + row) * w + x0 + col] = if v > 1.0 { 1.0 } else { v };
+        let (mut mx, mut my, mut mw, mut mh) = (0, 0, 0, 0);
+        let masked = match mask {
+            Some(m) => {
+                if let Some((x0, y0, bw, bh)) = self.raster(m) {
+                    mx = x0;
+                    my = y0;
+                    mw = bw;
+                    mh = bh;
+                    keep = zeros(bw * bh);
+                    let (stride, acc, kept) = (bw + 3, &mut self.acc[..], &mut keep[..]);
+                    let mut row = 0;
+                    while row < bh {
+                        let mut s = 0.0f32;
+                        let mut col = 0;
+                        while col < bw + 3 {
+                            let a = row * stride + col;
+                            s += acc[a];
+                            acc[a] = 0.0;
+                            if col < bw {
+                                let v = if s < 0.0 { -s } else { s };
+                                kept[row * bw + col] = if v > 1.0 { 1.0 } else { v };
+                            }
+                            col += 1;
                         }
-                        col += 1;
+                        row += 1;
                     }
-                    row += 1;
                 }
+                true
             }
+            None => false,
+        };
+        let (kept, src, px) = (&keep[..], &mut top[..], &mut self.px[..]);
+        let mut y = bx.1;
+        while y < bx.3 {
+            let inrow = masked && y >= my && y < my + mh;
+            let mut x = bx.0;
+            while x < bx.2 {
+                let p = (y * w + x) * 4;
+                let sa = src[p + 3];
+                if sa > 0.0 {
+                    let m = if !masked {
+                        1.0
+                    } else if inrow && x >= mx && x < mx + mw {
+                        kept[(y - my) * mw + x - mx]
+                    } else {
+                        0.0
+                    };
+                    let a = opacity * m;
+                    if sa * a > 0.0002 {
+                        let k = 1.0 - sa * a;
+                        px[p] = src[p] * a + px[p] * k;
+                        px[p + 1] = src[p + 1] * a + px[p + 1] * k;
+                        px[p + 2] = src[p + 2] * a + px[p + 2] * k;
+                        px[p + 3] = sa * a + px[p + 3] * k;
+                    }
+                    src[p] = 0.0;
+                    src[p + 1] = 0.0;
+                    src[p + 2] = 0.0;
+                    src[p + 3] = 0.0;
+                }
+                x += 1;
+            }
+            y += 1;
         }
-        let masked = keep.len() == n;
-        let (kept, src, px) = (&keep[..], &top[..], &mut self.px[..]);
-        let mut i = 0;
-        while i < n {
-            let p = i * 4;
-            let a = opacity * if masked { kept[i] } else { 1.0 };
-            if src[p + 3] * a > 0.0002 {
-                let k = 1.0 - src[p + 3] * a;
-                px[p] = src[p] * a + px[p] * k;
-                px[p + 1] = src[p + 1] * a + px[p + 1] * k;
-                px[p + 2] = src[p + 2] * a + px[p + 2] * k;
-                px[p + 3] = src[p + 3] * a + px[p + 3] * k;
+        // Blur leaves faint color where alpha rounds to zero: clear it all.
+        if blur > 0.5 && self.dirty.0 < self.dirty.2 {
+            let n = w * h * 4;
+            let mut i = 0;
+            while i < n {
+                src[i] = 0.0;
+                i += 1;
             }
-            i += 1;
         }
         self.spare.push(top);
+        self.dirty = if bx.0 < bx.2 { union(outer, bx) } else { outer };
     }
 
     /// A soft darkening toward the corners.
     pub fn vignette(&mut self, strength: f32) {
+        self.touch_all();
         let (cx, cy) = (fl(self.w) / 2.0, fl(self.h) / 2.0);
         let inv = 1.0 / (cx * cx + cy * cy);
         let (w, h, px) = (self.w, self.h, &mut self.px[..]);
@@ -632,20 +787,24 @@ impl Canvas {
     /// RGBA (4), with a 4x4 ordered dither and, except for RGBA, grain.
     pub fn bytes(&self, out: &mut Vec<u8>, ch: usize, grain: f32, seed: u32) {
         let gray_only = ch == 1;
-        let grain = if ch == 4 { 0.0 } else { grain };
+        let grain = if ch == 4 { 0.0 } else { grain * 255.0 };
         if out.len() != self.w * self.h * ch {
-            out.clear();
-            out.resize(self.w * self.h * ch, 0);
+            *out = zero_bytes(self.w * self.h * ch);
+        }
+        if ch == 3 && grain == 0.0 {
+            self.rgb(out, seed);
+            return;
         }
         let salt = hash(seed.wrapping_mul(2654435761));
         let (w, h, px, o) = (self.w, self.h, &self.px[..], &mut out[..]);
         let mut y = 0;
         while y < h {
             let row = ((y + seed as usize) & 3) * 4;
+            // Dither in levels (0..255 scale).
             let mut dither = [0.0f32; 4];
             let mut k = 0;
             while k < 4 {
-                dither[k] = (BAYER[row + k] / 16.0 - 0.47) / 255.0;
+                dither[k] = BAYER[row + k] / 16.0 - 0.47;
                 k += 1;
             }
             let mut x = 0;
@@ -664,21 +823,36 @@ impl Canvas {
                     let g = if grain > 0.0 { (f32::from_bits(0x3F800000 | (hash(i as u32 ^ salt) & 0x7FFFFF)) - 1.5) * grain } else { 0.0 };
                     let d = dither[x & 3] + g;
                     if gray_only {
-                        o[i] = byte(0.2126 * px[p] + 0.7152 * px[p + 1] + 0.0722 * px[p + 2] + d);
+                        let q = level((0.2126 * px[p] + 0.7152 * px[p + 1] + 0.0722 * px[p + 2]) * 255.0 + d);
+                        o[i] = ((q + 8388608.0f32).to_bits() & 255) as u8;
                     } else if ch == 4 {
                         // Premultiplied: no channel may pass alpha, dither or not.
-                        let a = byte(px[p + 3]);
-                        let mut k = 0;
-                        while k < 3 {
-                            let v = byte(px[p + k] + d);
-                            o[i * 4 + k] = if v > a { a } else { v };
-                            k += 1;
-                        }
-                        o[i * 4 + 3] = a;
+                        let qa = level(px[p + 3] * 255.0);
+                        let qr = level(px[p] * 255.0 + d);
+                        let qg = level(px[p + 1] * 255.0 + d);
+                        let qb = level(px[p + 2] * 255.0 + d);
+                        let qr = if qr > qa { qa } else { qr };
+                        let qg = if qg > qa { qa } else { qg };
+                        let qb = if qb > qa { qa } else { qb };
+                        let rg = (qr * 256.0 + qg + 8388608.0f32).to_bits();
+                        let ba = (qb * 256.0 + qa + 8388608.0f32).to_bits();
+                        o[i * 4] = ((rg >> 8) & 255) as u8;
+                        o[i * 4 + 1] = (rg & 255) as u8;
+                        o[i * 4 + 2] = ((ba >> 8) & 255) as u8;
+                        o[i * 4 + 3] = (ba & 255) as u8;
                     } else {
-                        o[i * 3] = byte(px[p] + d);
-                        o[i * 3 + 1] = byte(px[p + 1] + d);
-                        o[i * 3 + 2] = byte(px[p + 2] + d);
+                        // Three whole levels packed into one float below 2^24, exact, then unpacked from its bits.
+                        let (r, g, b) = (px[p] * 255.0 + d, px[p + 1] * 255.0 + d, px[p + 2] * 255.0 + d);
+                        // level(), written out: clamp to 0..255, round by adding and taking away 2^23.
+                        let r = (if r > 255.0 { 255.0 } else if r > 0.0 { r } else { 0.0 }) + 8388608.0f32 - 8388608.0f32;
+                        let g = (if g > 255.0 { 255.0 } else if g > 0.0 { g } else { 0.0 }) + 8388608.0f32 - 8388608.0f32;
+                        let b = (if b > 255.0 { 255.0 } else if b > 0.0 { b } else { 0.0 }) + 8388608.0f32 - 8388608.0f32;
+                        let c = r * 65536.0 + g * 256.0 + b;
+                        let bits = c.to_bits();
+                        let v = if bits == 0 { 0 } else { ((bits & 0x7FFFFF) | 0x800000) >> (150 - (bits >> 23)) };
+                        o[i * 3] = ((v >> 16) & 255) as u8;
+                        o[i * 3 + 1] = ((v >> 8) & 255) as u8;
+                        o[i * 3 + 2] = (v & 255) as u8;
                     }
                 }
                 x += 1;
@@ -686,14 +860,149 @@ impl Canvas {
             y += 1;
         }
     }
+
+    /// bytes() for 8-bit RGB without grain, the common case, with fewer steps a pixel.
+    fn rgb(&self, out: &mut Vec<u8>, seed: u32) {
+        let (w, h) = (self.w, self.h);
+        // Outside the box drawn on since the clear, every pixel is the clear color: its bytes are
+        // copied from one converted row per dither phase.
+        let cleared = self.blank.len() == w * h * 4;
+        let (bx0, by0, bx1, by1) = if cleared { self.dirty } else { (0, 0, w, h) };
+        let (bx0, bx1) = if bx0 < bx1 { (bx0, bx1) } else { (0, 0) };
+        let mut plain: Vec<u8> = Vec::new();
+        if cleared {
+            let (r, g, b, _) = self.blank_of;
+            let mut ph = 0;
+            while ph < 4 {
+                let mut unit = [0u8; 12];
+                let mut k = 0;
+                while k < 4 {
+                    let d = BAYER[ph * 4 + k] / 16.0 - 0.47;
+                    unit[k * 3] = byte_of(r * 255.0 + d);
+                    unit[k * 3 + 1] = byte_of(g * 255.0 + d);
+                    unit[k * 3 + 2] = byte_of(b * 255.0 + d);
+                    k += 1;
+                }
+                let start = plain.len();
+                while plain.len() - start + 12 <= w * 3 {
+                    plain.extend_from_slice(&unit);
+                }
+                let rest = w * 3 - (plain.len() - start);
+                plain.extend_from_slice(&unit[..rest]);
+                ph += 1;
+            }
+        }
+        let (px, o) = (&self.px[..], &mut out[..]);
+        let mut y = 0;
+        while y < h {
+            let ph = (y + seed as usize) & 3;
+            let row = ph * 4;
+            let q0 = y * w * 3;
+            let inside = !cleared || (y >= by0 && y < by1);
+            let (xa, xb) = if inside { (bx0, bx1) } else { (0, 0) };
+            if cleared {
+                let t = &plain[ph * w * 3..(ph + 1) * w * 3];
+                if xa >= xb {
+                    o[q0..q0 + w * 3].copy_from_slice(t);
+                } else {
+                    o[q0..q0 + xa * 3].copy_from_slice(&t[..xa * 3]);
+                    o[q0 + xb * 3..q0 + w * 3].copy_from_slice(&t[xb * 3..]);
+                }
+            }
+            let dither = [BAYER[row] / 16.0 - 0.47, BAYER[row + 1] / 16.0 - 0.47, BAYER[row + 2] / 16.0 - 0.47, BAYER[row + 3] / 16.0 - 0.47];
+            let mut x = xa;
+            let mut p = (y * w + x) * 4;
+            let mut q = q0 + x * 3;
+            // After a pixel differs from the one four to its left, the next 7 skip the test: it
+            // seldom passes inside a gradient. A copy and a conversion give the same bytes.
+            let mut skip = 0;
+            while x < xb {
+                let same = if skip > 0 {
+                    skip -= 1;
+                    false
+                } else if x >= 4 && px[p] == px[p - 16] && px[p + 1] == px[p - 15] && px[p + 2] == px[p - 14] && px[p + 3] == px[p - 13] {
+                    true
+                } else {
+                    skip = 7;
+                    false
+                };
+                if same {
+                    o[q] = o[q - 12];
+                    o[q + 1] = o[q - 11];
+                    o[q + 2] = o[q - 10];
+                } else {
+                    let d = dither[x & 3];
+                    let (r, g, b) = (px[p] * 255.0 + d, px[p + 1] * 255.0 + d, px[p + 2] * 255.0 + d);
+                    let r = (if r > 255.0 { 255.0 } else if r > 0.0 { r } else { 0.0 }) + 8388608.0f32 - 8388608.0f32;
+                    let g = (if g > 255.0 { 255.0 } else if g > 0.0 { g } else { 0.0 }) + 8388608.0f32 - 8388608.0f32;
+                    let b = (if b > 255.0 { 255.0 } else if b > 0.0 { b } else { 0.0 }) + 8388608.0f32 - 8388608.0f32;
+                    let bits = (r * 65536.0 + g * 256.0 + b).to_bits();
+                    let v = if bits == 0 { 0 } else { ((bits & 0x7FFFFF) | 0x800000) >> (150 - (bits >> 23)) };
+                    o[q] = (v >> 16) as u8;
+                    o[q + 1] = ((v >> 8) & 255) as u8;
+                    o[q + 2] = (v & 255) as u8;
+                }
+                p += 4;
+                q += 3;
+                x += 1;
+            }
+            y += 1;
+        }
+    }
 }
 
-/// v in 0..1, dither included, rounded to a byte. Adding 2^23 leaves the
-/// rounded value in the float's low bits.
-fn byte(v: f32) -> u8 {
-    let y = v * 255.0;
+/// n copies of `unit` (whose length must divide 4096), appended a 4096-value
+/// block at a time: under stage0, Vec's bulk copy is far faster than one
+/// element at a time.
+pub fn tiled(n: usize, unit: &[f32]) -> Vec<f32> {
+    let mut block: Vec<f32> = Vec::with_capacity(4096);
+    while block.len() < 4096 && unit.len() > 0 {
+        block.push(unit[block.len() % unit.len()]);
+    }
+    let mut out: Vec<f32> = Vec::with_capacity(n);
+    while out.len() + 4096 <= n {
+        out.extend_from_slice(&block);
+    }
+    let rest = n - out.len();
+    out.extend_from_slice(&block[..rest]);
+    out
+}
+
+pub fn zeros(n: usize) -> Vec<f32> {
+    tiled(n, &[0.0])
+}
+
+pub fn zero_bytes(n: usize) -> Vec<u8> {
+    let block: [u8; 4096] = [0; 4096];
+    let mut out: Vec<u8> = Vec::with_capacity(n);
+    while out.len() + 4096 <= n {
+        out.extend_from_slice(&block);
+    }
+    let rest = n - out.len();
+    out.extend_from_slice(&block[..rest]);
+    out
+}
+
+fn union(a: (usize, usize, usize, usize), b: (usize, usize, usize, usize)) -> (usize, usize, usize, usize) {
+    if a.0 >= a.2 || a.1 >= a.3 {
+        return b;
+    }
+    if b.0 >= b.2 || b.1 >= b.3 {
+        return a;
+    }
+    (if a.0 < b.0 { a.0 } else { b.0 }, if a.1 < b.1 { a.1 } else { b.1 }, if a.2 > b.2 { a.2 } else { b.2 }, if a.3 > b.3 { a.3 } else { b.3 })
+}
+
+/// A level (0..255 scale, dither included) as a byte.
+fn byte_of(y: f32) -> u8 {
+    ((level(y) + 8388608.0f32).to_bits() & 255) as u8
+}
+
+/// y clamped to 0..255 and rounded to a whole level, as a float: adding and
+/// taking away 2^23 rounds it.
+fn level(y: f32) -> f32 {
     let y = if y > 255.0 { 255.0 } else if y > 0.0 { y } else { 0.0 };
-    ((y + 8388608.0f32).to_bits() & 255) as u8
+    (y + 8388608.0f32) - 8388608.0f32
 }
 
 const BAYER: [f32; 16] = [0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0];
@@ -784,7 +1093,7 @@ fn blur_rgba(buf: &mut [f32], w: usize, h: usize, radius: f32) {
         return;
     }
     let (sw, sh) = ((w + f - 1) / f, (h + f - 1) / f);
-    let mut small_vec = vec![0.0f32; sw * sh * 4];
+    let mut small_vec = zeros(sw * sh * 4);
     let small = &mut small_vec[..];
     let inv = 1.0 / fl(f * f);
     let mut i = 0;
@@ -835,7 +1144,7 @@ fn blur_rgba(buf: &mut [f32], w: usize, h: usize, radius: f32) {
 
 fn boxes(buf: &mut [f32], w: usize, h: usize, radius: f32) {
     let r = cell(radius * 0.6, 4096) + 1;
-    let mut tmp_vec = vec![0.0f32; buf.len()];
+    let mut tmp_vec = zeros(buf.len());
     let tmp = &mut tmp_vec[..];
     let mut pass = 0;
     while pass < 3 {

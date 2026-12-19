@@ -1,0 +1,44 @@
+# Figure 4: peak resident memory of the whole process tree (ffmpeg and Chrome included).
+video 1600x1000 fps=1 duration=1 gray bg=#fff
+font serif=fonts/LiberationSerif-Regular.ttf
+font bold=fonts/LiberationSerif-Bold.ttf
+font italic=fonts/LiberationSerif-Italic.ttf
+
+line x=520 y=190 x2=520 y2=700 width=2 fill=0
+line x=520 y=700 x2=1450 y2=700 width=2 fill=0
+line x=520.0 y=190 x2=520.0 y2=700 width=1 fill=0.85
+text "0" font=serif size=26 x=520.0 y=740 fill=0
+line x=752.5 y=190 x2=752.5 y2=700 width=1 fill=0.85
+text "200" font=serif size=26 x=752.5 y=740 fill=0
+line x=985.0 y=190 x2=985.0 y2=700 width=1 fill=0.85
+text "400" font=serif size=26 x=985.0 y=740 fill=0
+line x=1217.5 y=190 x2=1217.5 y2=700 width=1 fill=0.85
+text "600" font=serif size=26 x=1217.5 y=740 fill=0
+line x=1450.0 y=190 x2=1450.0 y2=700 width=1 fill=0.85
+text "800" font=serif size=26 x=1450.0 y=740 fill=0
+text "Peak memory, whole process tree (MB)" font=serif size=30 x=985.0 y=795 fill=0
+rect x=560 y=135 w=36 h=26 fill=0.82
+rect x=560 y=135 w=36 h=26 stroke=2 fill=0
+text "HyperFrames 0.10.49" font=serif size=26 align=left x=590 y=135 fill=0
+rect x=880 y=135 w=36 h=26 fill=0
+text "andrewframes" font=bold size=26 align=left x=910 y=135 fill=0
+text "Check a scene" font=serif size=30 align=right x=495 y=275 fill=0
+rect x=613.0 y=250 w=186.0 h=40 fill=0.82
+rect x=613.0 y=250 w=186.0 h=40 stroke=2 fill=0
+text "160" font=serif size=26 align=left x=720.0 y=250 fill=0
+rect x=522.0 y=300 w=4.0 h=40 fill=0
+text "3" font=bold size=26 align=left x=538.0 y=300 fill=0
+text "Render one frame" font=serif size=30 align=right x=495 y=455 fill=0
+rect x=677.5 y=430 w=315.0 h=40 fill=0.82
+rect x=677.5 y=430 w=315.0 h=40 stroke=2 fill=0
+text "271" font=serif size=26 align=left x=849.0 y=430 fill=0
+rect x=577.0 y=480 w=113.9 h=40 fill=0
+text "98" font=bold size=26 align=left x=647.9 y=480 fill=0
+text "Render 240 frames" font=serif size=30 align=right x=495 y=635 fill=0
+rect x=858.9 y=610 w=677.7 h=40 fill=0.82
+rect x=858.9 y=610 w=677.7 h=40 stroke=2 fill=0
+text "583" font=bold size=26 align=left x=1211.7 y=610 fill=0
+rect x=978.6 y=660 w=917.2 h=40 fill=0
+text "789" font=serif size=26 align=left x=1451.2 y=660 fill=0
+text "Figure 4. Peak memory of each command, every child process counted. af checks in 3 MB and renders a frame" font=serif size=27 align=left x=150 y=870 fill=0
+text "in a third of the memory; its full render peaks higher, with 4 frame buffers plus x264 at 1080p." font=serif size=27 align=left x=150 y=910 fill=0

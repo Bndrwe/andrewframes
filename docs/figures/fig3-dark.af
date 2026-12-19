@@ -1,0 +1,44 @@
+# Figure 3: wall time per command, log scale. Best of 3 (render: Table 1).
+video 1600x1000 fps=1 duration=1 gray bg=#000
+font serif=fonts/LiberationSerif-Regular.ttf
+font bold=fonts/LiberationSerif-Bold.ttf
+font italic=fonts/LiberationSerif-Italic.ttf
+
+line x=520 y=190 x2=520 y2=700 width=2 fill=1
+line x=520 y=700 x2=1450 y2=700 width=2 fill=1
+line x=520.0 y=190 x2=520.0 y2=700 width=1 fill=0.15
+text "0.01" font=serif size=26 x=520.0 y=740 fill=1
+line x=752.5 y=190 x2=752.5 y2=700 width=1 fill=0.15
+text "0.1" font=serif size=26 x=752.5 y=740 fill=1
+line x=985.0 y=190 x2=985.0 y2=700 width=1 fill=0.15
+text "1" font=serif size=26 x=985.0 y=740 fill=1
+line x=1217.5 y=190 x2=1217.5 y2=700 width=1 fill=0.15
+text "10" font=serif size=26 x=1217.5 y=740 fill=1
+line x=1450.0 y=190 x2=1450.0 y2=700 width=1 fill=0.15
+text "100" font=serif size=26 x=1450.0 y=740 fill=1
+text "Seconds (log scale)" font=serif size=30 x=985.0 y=795 fill=1
+rect x=560 y=135 w=36 h=26 fill=0.25
+rect x=560 y=135 w=36 h=26 stroke=2 fill=1
+text "HyperFrames 0.10.49" font=serif size=26 align=left x=590 y=135 fill=1
+rect x=880 y=135 w=36 h=26 fill=1
+text "andrewframes" font=bold size=26 align=left x=910 y=135 fill=1
+text "Check a scene" font=serif size=30 align=right x=495 y=275 fill=1
+rect x=712.2 y=250 w=384.4 h=40 fill=0.25
+rect x=712.2 y=250 w=384.4 h=40 stroke=2 fill=1
+text "0.45" font=serif size=26 align=left x=918.4 y=250 fill=1
+rect x=609.6 y=300 w=179.2 h=40 fill=1
+text "0.06" font=bold size=26 align=left x=713.2 y=300 fill=1
+text "Render one frame" font=serif size=30 align=right x=495 y=455 fill=1
+rect x=791.6 y=430 w=543.2 h=40 fill=0.25
+rect x=791.6 y=430 w=543.2 h=40 stroke=2 fill=1
+text "2.2" font=bold size=26 align=left x=1077.2 y=430 fill=1
+rect x=798.4 y=480 w=556.7 h=40 fill=1
+text "2.5" font=serif size=26 align=left x=1090.7 y=480 fill=1
+text "Render 240 frames" font=serif size=30 align=right x=495 y=635 fill=1
+rect x=879.6 y=610 w=719.2 h=40 fill=0.25
+rect x=879.6 y=610 w=719.2 h=40 stroke=2 fill=1
+text "12.4" font=bold size=26 align=left x=1253.2 y=610 fill=1
+rect x=972.2 y=660 w=904.4 h=40 fill=1
+text "77.6" font=serif size=26 align=left x=1438.4 y=660 fill=1
+text "Figure 3. Time for the three commands an agent runs, same 8 s 1080p30 scene. af checks a scene 7.6x faster" font=serif size=27 align=left x=150 y=870 fill=1
+text "(no browser to start); one frame takes about as long; a full render is 6.3x slower under the stage0 compiler." font=serif size=27 align=left x=150 y=910 fill=1

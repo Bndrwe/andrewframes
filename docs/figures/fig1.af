@@ -30,7 +30,7 @@ line x=1288 y=700 x2=1288 y2=688 width=1.5 fill=0
 line x=1327 y=700 x2=1327 y2=688 width=1.5 fill=0
 line x=1357 y=700 x2=1357 y2=688 width=1.5 fill=0
 
-# bars: 2.8 MB -> 139 px, 114 MB -> 638 px, 410 MB -> 810 px
+# bars: 3.0 MB -> 148 px, 114 MB -> 638 px, 410 MB -> 810 px
 text "HyperFrames + Chrome" font=serif size=30 align=right x=495 y=270 fill=0
 rect x=925 y=270 w=810 h=70 fill=0.82
 rect x=925 y=270 w=810 h=70 stroke=2 fill=0
@@ -40,8 +40,8 @@ rect x=839 y=440 w=638 h=70 fill=0.82
 rect x=839 y=440 w=638 h=70 stroke=2 fill=0
 text "114" font=serif size=28 align=left x=1172 y=440 fill=0
 text "andrewframes" font=bold size=30 align=right x=495 y=610 fill=0
-rect x=589.5 y=610 w=139 h=70 fill=0
-text "2.8" font=bold size=28 align=left x=674 y=610 fill=0
+rect x=594 y=610 w=148 h=70 fill=0
+text "3.0" font=bold size=28 align=left x=683 y=610 fill=0
 
-text "Figure 1. Installed footprint. andrewframes is one 2.8 MB binary; HyperFrames needs 114 MB of npm" font=serif size=27 align=left x=150 y=890 fill=0
-text "packages (75) plus a 296 MB headless Chrome. Lower is better; note the log scale (146x)." font=serif size=27 align=left x=150 y=930 fill=0
+text "Figure 1. Installed footprint. andrewframes is one 3.0 MB binary; HyperFrames needs 114 MB of npm" font=serif size=27 align=left x=150 y=890 fill=0
+text "packages (75) plus a 296 MB headless Chrome. Lower is better; note the log scale (138x)." font=serif size=27 align=left x=150 y=930 fill=0

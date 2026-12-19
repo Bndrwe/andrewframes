@@ -1,0 +1,47 @@
+# Figure 1: installed size on a log axis. 310 px per decade from x=520 (1 MB).
+video 1600x1000 fps=1 duration=1 gray bg=#000
+font serif=fonts/LiberationSerif-Regular.ttf
+font bold=fonts/LiberationSerif-Bold.ttf
+font italic=fonts/LiberationSerif-Italic.ttf
+
+# axes
+line x=520 y=180 x2=520 y2=700 width=2 fill=1
+line x=520 y=700 x2=1450 y2=700 width=2 fill=1
+# decade gridlines and labels
+line x=830 y=180 x2=830 y2=700 width=1 fill=0.2
+line x=1140 y=180 x2=1140 y2=700 width=1 fill=0.2
+line x=1450 y=180 x2=1450 y2=700 width=1 fill=0.2
+text "1" font=serif size=28 x=520 y=740 fill=1
+text "10" font=serif size=28 x=830 y=740 fill=1
+text "100" font=serif size=28 x=1140 y=740 fill=1
+text "1000" font=serif size=28 x=1450 y=740 fill=1
+text "Installed size (MB, log scale)" font=serif size=30 x=985 y=800 fill=1
+# minor ticks at 2..9 in each decade
+line x=613 y=700 x2=613 y2=688 width=1.5 fill=1
+line x=668 y=700 x2=668 y2=688 width=1.5 fill=1
+line x=707 y=700 x2=707 y2=688 width=1.5 fill=1
+line x=737 y=700 x2=737 y2=688 width=1.5 fill=1
+line x=923 y=700 x2=923 y2=688 width=1.5 fill=1
+line x=978 y=700 x2=978 y2=688 width=1.5 fill=1
+line x=1017 y=700 x2=1017 y2=688 width=1.5 fill=1
+line x=1047 y=700 x2=1047 y2=688 width=1.5 fill=1
+line x=1233 y=700 x2=1233 y2=688 width=1.5 fill=1
+line x=1288 y=700 x2=1288 y2=688 width=1.5 fill=1
+line x=1327 y=700 x2=1327 y2=688 width=1.5 fill=1
+line x=1357 y=700 x2=1357 y2=688 width=1.5 fill=1
+
+# bars: 3.0 MB -> 148 px, 114 MB -> 638 px, 410 MB -> 810 px
+text "HyperFrames + Chrome" font=serif size=30 align=right x=495 y=270 fill=1
+rect x=925 y=270 w=810 h=70 fill=0.25
+rect x=925 y=270 w=810 h=70 stroke=2 fill=1
+text "410" font=serif size=28 align=left x=1345 y=270 fill=1
+text "HyperFrames (npm only)" font=serif size=30 align=right x=495 y=440 fill=1
+rect x=839 y=440 w=638 h=70 fill=0.25
+rect x=839 y=440 w=638 h=70 stroke=2 fill=1
+text "114" font=serif size=28 align=left x=1172 y=440 fill=1
+text "andrewframes" font=bold size=30 align=right x=495 y=610 fill=1
+rect x=594 y=610 w=148 h=70 fill=1
+text "3.0" font=bold size=28 align=left x=683 y=610 fill=1
+
+text "Figure 1. Installed footprint. andrewframes is one 3.0 MB binary; HyperFrames needs 114 MB of npm" font=serif size=27 align=left x=150 y=890 fill=1
+text "packages (75) plus a 296 MB headless Chrome. Lower is better; note the log scale (138x)." font=serif size=27 align=left x=150 y=930 fill=1

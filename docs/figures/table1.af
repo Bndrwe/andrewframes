@@ -15,7 +15,7 @@ line x=150 y=305 x2=1450 y2=305 width=1.5 fill=0
 
 text "Installed size (MB)" font=serif size=30 align=left x=170 y=355 fill=0
 text "410" font=serif size=30 x=1000 y=355 fill=0
-text "2.8" font=bold size=30 x=1310 y=355 fill=0
+text "3.0" font=bold size=30 x=1310 y=355 fill=0
 text "npm packages" font=serif size=30 align=left x=170 y=420 fill=0
 text "75" font=serif size=30 x=1000 y=420 fill=0
 text "0" font=bold size=30 x=1310 y=420 fill=0

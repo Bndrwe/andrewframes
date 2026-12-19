@@ -107,7 +107,7 @@ fn frame(s: &Scene, c: &mut Canvas, acc: &mut Vec<f32>, index: u32, see_through:
         return;
     }
     if acc.len() != c.px.len() {
-        *acc = vec![0.0; c.px.len()];
+        *acc = paint::zeros(c.px.len());
     }
     let mut k = 0;
     while k < n {
@@ -128,6 +128,7 @@ fn frame(s: &Scene, c: &mut Canvas, acc: &mut Vec<f32>, index: u32, see_through:
         px[i] = sum[i] * inv;
         i += 1;
     }
+    c.touch_all();
 }
 
 /// What each rendering thread owns.
@@ -184,9 +185,16 @@ fn render(s: &Scene, args: &Vec<String>) -> Result<(), String> {
         workers.push(Worker { canvas: Canvas::new(s.width, s.height), acc: Vec::new(), bytes: Vec::new() });
     }
     let mut out = std::io::stdout();
+    // While one batch renders, the batch before it is written out.
+    let mut ready: Vec<Vec<u8>> = Vec::new();
+    while ready.len() < threads {
+        ready.push(Vec::new());
+    }
+    let mut waiting = 0;
     let mut f = from;
-    while f < to {
-        let batch = if ((to - f) as usize) < threads { (to - f) as usize } else { threads };
+    while f < to || waiting > 0 {
+        let batch = if f >= to { 0 } else if ((to - f) as usize) < threads { (to - f) as usize } else { threads };
+        let mut failed = false;
         std::thread::scope(|scope| {
             let mut j = 0;
             for w in workers.iter_mut() {
@@ -199,18 +207,58 @@ fn render(s: &Scene, args: &Vec<String>) -> Result<(), String> {
                 }
                 j += 1;
             }
+            let mut k = 0;
+            while k < waiting {
+                if out.write_all(&ready[k]).is_err() {
+                    failed = true;
+                    break;
+                }
+                k += 1;
+            }
         });
+        if failed {
+            return Ok(());
+        }
         let mut j = 0;
         while j < batch {
-            if out.write_all(&workers[j].bytes).is_err() {
-                return Ok(());
-            }
+            std::mem::swap(&mut workers[j].bytes, &mut ready[j]);
             j += 1;
         }
+        waiting = batch;
         f += batch as u32;
     }
     let _ = out.flush();
     Ok(())
+}
+
+/// Averages each k x k block of an image `width` pixels wide into `thumb` (tw x th).
+fn shrink(src: &[u8], width: usize, ch: usize, k: usize, tw: usize, th: usize, thumb: &mut [u8]) {
+    let kk = (k * k) as u32;
+    let mut y = 0;
+    while y < th {
+        let mut x = 0;
+        while x < tw {
+            let mut q = 0;
+            while q < ch {
+                let mut sum = 0u32;
+                let mut dy = 0;
+                while dy < k {
+                    let mut p = ((y * k + dy) * width + x * k) * ch + q;
+                    let mut dx = 0;
+                    while dx < k {
+                        sum += src[p] as u32;
+                        p += ch;
+                        dx += 1;
+                    }
+                    dy += 1;
+                }
+                thumb[(y * tw + x) * ch + q] = (sum / kk) as u8;
+                q += 1;
+            }
+            x += 1;
+        }
+        y += 1;
+    }
 }
 
 /// N frames from across the video, shrunk onto one image.
@@ -228,30 +276,49 @@ fn sheet(s: &Scene, args: &Vec<String>) -> Result<(), String> {
     let (sw, sh) = (cols * tw + (cols + 1) * 4, rows * th + (rows + 1) * 4);
     let ch = if s.gray { 1 } else { 3 };
     let mut img = vec![40u8; sw * sh * ch];
-    let mut c = Canvas::new(s.width, s.height);
-    let mut acc: Vec<f32> = Vec::new();
-    let mut bytes: Vec<u8> = Vec::new();
     let total = if s.frames() > 0 { s.frames() } else { 1 };
+    // Frames render on every core; each worker shrinks its own into a thumbnail.
+    let threads = if cores() < n { cores() } else { n };
+    let threads = if threads == 0 { 1 } else { threads };
+    let mut workers: Vec<Worker> = Vec::new();
+    let mut thumbs: Vec<Vec<u8>> = Vec::new();
+    while workers.len() < threads {
+        workers.push(Worker { canvas: Canvas::new(s.width, s.height), acc: Vec::new(), bytes: Vec::new() });
+        thumbs.push(vec![0u8; tw * th * ch]);
+    }
     let mut i = 0;
     while i < n {
-        let index = num::cell((fd(i) + 0.5) / fd(n) * fd(total as usize), 10000000) as u32;
-        let index = if index < total { index } else { total - 1 };
-        frame(s, &mut c, &mut acc, index, false);
-        c.bytes(&mut bytes, ch, s.grain, index);
-        let (ox, oy) = (4 + (i % cols) * (tw + 4), 4 + (i / cols) * (th + 4));
-        let mut p = 0;
-        while p < tw * th * ch {
-            let (x, y, q) = ((p / ch) % tw, (p / ch) / tw, p % ch);
-            let mut sum = 0u32;
-            let mut d = 0;
-            while d < k * k {
-                sum += bytes[((y * k + d / k) * s.width + x * k + d % k) * ch + q] as u32;
-                d += 1;
+        let batch = if n - i < threads { n - i } else { threads };
+        std::thread::scope(|scope| {
+            let mut j = 0;
+            for (w, thumb) in workers.iter_mut().zip(thumbs.iter_mut()) {
+                if j < batch {
+                    let at = i + j;
+                    scope.spawn(move || {
+                        let index = num::cell((fd(at) + 0.5) / fd(n) * fd(total as usize), 10000000) as u32;
+                        let index = if index < total { index } else { total - 1 };
+                        frame(s, &mut w.canvas, &mut w.acc, index, false);
+                        w.canvas.bytes(&mut w.bytes, ch, s.grain, index);
+                        shrink(&w.bytes[..], s.width, ch, k, tw, th, &mut thumb[..]);
+                    });
+                }
+                j += 1;
             }
-            img[((oy + y) * sw + ox + x) * ch + q] = (sum / (k * k) as u32) as u8;
-            p += 1;
+        });
+        let mut j = 0;
+        while j < batch {
+            let at = i + j;
+            let (ox, oy) = (4 + (at % cols) * (tw + 4), 4 + (at / cols) * (th + 4));
+            let t = &thumbs[j][..];
+            let mut y = 0;
+            while y < th {
+                let d = ((oy + y) * sw + ox) * ch;
+                img[d..d + tw * ch].copy_from_slice(&t[y * tw * ch..(y + 1) * tw * ch]);
+                y += 1;
+            }
+            j += 1;
         }
-        i += 1;
+        i += batch;
     }
     write(&path, &png::encode(sw, sh, ch, &img))?;
     say(&format!("{{\"ok\":true,\"file\":{},\"frames\":{}}}", json(&path), n));

@@ -1,0 +1,102 @@
+# US Letter page (8.5 x 11 in at 300 dpi) with Figures 1 and 2 stacked.
+# Render: af still page.af 0 page.png
+video 2550x3300 fps=1 duration=1 gray bg=#fff
+font serif=fonts/LiberationSerif-Regular.ttf
+font bold=fonts/LiberationSerif-Bold.ttf
+font italic=fonts/LiberationSerif-Italic.ttf
+
+text "andrewframes and HyperFrames" font=bold size=72 x=1275 y=200 fill=0
+text "The same 8 s, 1080p30 benchmark scene in both systems" font=italic size=44 x=1275 y=290 fill=0.25
+
+group x=-5 y=172 scale=1.6 px=0 py=0
+# Figure 1: installed size on a log axis. 310 px per decade from x=520 (1 MB).
+# axes
+  line x=520 y=180 x2=520 y2=700 width=2 fill=0
+  line x=520 y=700 x2=1450 y2=700 width=2 fill=0
+# decade gridlines and labels
+  line x=830 y=180 x2=830 y2=700 width=1 fill=0.8
+  line x=1140 y=180 x2=1140 y2=700 width=1 fill=0.8
+  line x=1450 y=180 x2=1450 y2=700 width=1 fill=0.8
+  text "1" font=serif size=28 x=520 y=740 fill=0
+  text "10" font=serif size=28 x=830 y=740 fill=0
+  text "100" font=serif size=28 x=1140 y=740 fill=0
+  text "1000" font=serif size=28 x=1450 y=740 fill=0
+  text "Installed size (MB, log scale)" font=serif size=30 x=985 y=800 fill=0
+# minor ticks at 2..9 in each decade
+  line x=613 y=700 x2=613 y2=688 width=1.5 fill=0
+  line x=668 y=700 x2=668 y2=688 width=1.5 fill=0
+  line x=707 y=700 x2=707 y2=688 width=1.5 fill=0
+  line x=737 y=700 x2=737 y2=688 width=1.5 fill=0
+  line x=923 y=700 x2=923 y2=688 width=1.5 fill=0
+  line x=978 y=700 x2=978 y2=688 width=1.5 fill=0
+  line x=1017 y=700 x2=1017 y2=688 width=1.5 fill=0
+  line x=1047 y=700 x2=1047 y2=688 width=1.5 fill=0
+  line x=1233 y=700 x2=1233 y2=688 width=1.5 fill=0
+  line x=1288 y=700 x2=1288 y2=688 width=1.5 fill=0
+  line x=1327 y=700 x2=1327 y2=688 width=1.5 fill=0
+  line x=1357 y=700 x2=1357 y2=688 width=1.5 fill=0
+# bars: 3.0 MB -> 148 px, 114 MB -> 638 px, 410 MB -> 810 px
+  text "HyperFrames + Chrome" font=serif size=30 align=right x=495 y=270 fill=0
+  rect x=925 y=270 w=810 h=70 fill=0.82
+  rect x=925 y=270 w=810 h=70 stroke=2 fill=0
+  text "410" font=serif size=28 align=left x=1345 y=270 fill=0
+  text "HyperFrames (npm only)" font=serif size=30 align=right x=495 y=440 fill=0
+  rect x=839 y=440 w=638 h=70 fill=0.82
+  rect x=839 y=440 w=638 h=70 stroke=2 fill=0
+  text "114" font=serif size=28 align=left x=1172 y=440 fill=0
+  text "andrewframes" font=bold size=30 align=right x=495 y=610 fill=0
+  rect x=594 y=610 w=148 h=70 fill=0
+  text "3.0" font=bold size=28 align=left x=683 y=610 fill=0
+  text "Figure 1. Installed footprint. andrewframes is one 3.0 MB binary; HyperFrames needs 114 MB of npm" font=serif size=27 align=left x=150 y=890 fill=0
+  text "packages (75) plus a 296 MB headless Chrome. Lower is better; note the log scale (138x)." font=serif size=27 align=left x=150 y=930 fill=0
+
+group x=-5 y=1640 scale=1.6 px=0 py=0
+# Figure 2: (a) bytes the agent writes, (b) packages to install. Baseline y=680.
+# (a) scene source, 0..3500 bytes over 500 px
+  line x=220 y=170 x2=220 y2=680 width=2 fill=0
+  line x=220 y=680 x2=740 y2=680 width=2 fill=0
+  line x=208 y=680 x2=220 y2=680 width=2 fill=0
+  line x=208 y=537 x2=220 y2=537 width=2 fill=0
+  line x=208 y=394 x2=220 y2=394 width=2 fill=0
+  line x=208 y=251 x2=220 y2=251 width=2 fill=0
+  text "0" font=serif size=26 align=right x=198 y=680 fill=0
+  text "1000" font=serif size=26 align=right x=198 y=537 fill=0
+  text "2000" font=serif size=26 align=right x=198 y=394 fill=0
+  text "3000" font=serif size=26 align=right x=198 y=251 fill=0
+  text "Bytes" font=serif size=28 x=220 y=135 fill=0
+  rect x=370 y=459 w=150 h=441 fill=0.82
+  rect x=370 y=459 w=150 h=441 stroke=2 fill=0
+  text "3,090" font=serif size=28 x=370 y=212 fill=0
+  rect x=590 y=606 w=150 h=148 fill=0
+  text "1,031" font=bold size=28 x=590 y=505 fill=0
+  text "HyperFrames" font=serif size=28 x=370 y=720 fill=0
+  text "(HTML)" font=serif size=24 x=370 y=755 fill=0.3
+  text "andrewframes" font=bold size=28 x=590 y=720 fill=0
+  text "(.af)" font=serif size=24 x=590 y=755 fill=0.3
+  text "(a) Scene source the agent writes" font=serif size=28 x=480 y=820 fill=0
+# (b) packages, 0..80 over 500 px
+  line x=1000 y=170 x2=1000 y2=680 width=2 fill=0
+  line x=1000 y=680 x2=1520 y2=680 width=2 fill=0
+  line x=988 y=680 x2=1000 y2=680 width=2 fill=0
+  line x=988 y=555 x2=1000 y2=555 width=2 fill=0
+  line x=988 y=430 x2=1000 y2=430 width=2 fill=0
+  line x=988 y=305 x2=1000 y2=305 width=2 fill=0
+  line x=988 y=180 x2=1000 y2=180 width=2 fill=0
+  text "0" font=serif size=26 align=right x=978 y=680 fill=0
+  text "20" font=serif size=26 align=right x=978 y=555 fill=0
+  text "40" font=serif size=26 align=right x=978 y=430 fill=0
+  text "60" font=serif size=26 align=right x=978 y=305 fill=0
+  text "80" font=serif size=26 align=right x=978 y=180 fill=0
+  text "Packages" font=serif size=28 x=1000 y=135 fill=0
+  rect x=1150 y=446 w=150 h=469 fill=0.82
+  rect x=1150 y=446 w=150 h=469 stroke=2 fill=0
+  text "75" font=serif size=28 x=1150 y=185 fill=0
+  text "0" font=bold size=28 x=1370 y=650 fill=0
+  line x=1295 y=679 x2=1445 y2=679 width=4 fill=0
+  text "HyperFrames" font=serif size=28 x=1150 y=720 fill=0
+  text "(npm)" font=serif size=24 x=1150 y=755 fill=0.3
+  text "andrewframes" font=bold size=28 x=1370 y=720 fill=0
+  text "(none)" font=serif size=24 x=1370 y=755 fill=0.3
+  text "(b) Packages to install" font=serif size=28 x=1260 y=820 fill=0
+  text "Figure 2. The same 8 s benchmark scene in both systems. (a) andrewframes needs 3x fewer bytes, and" font=serif size=27 align=left x=150 y=900 fill=0
+  text "HyperFrames also loads 72,927 bytes of GSAP. (b) andrewframes installs nothing beyond itself." font=serif size=27 align=left x=150 y=940 fill=0

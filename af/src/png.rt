@@ -22,9 +22,15 @@ fn chunk(out: &mut Vec<u8>, table: &Vec<u32>, kind: &[u8], data: &[u8]) {
     let start = out.len();
     out.extend_from_slice(kind);
     out.extend_from_slice(data);
+    // Index loops over slices: under stage0, iterators and Vec indexing cost a call a byte.
     let mut c = 0xFFFFFFFFu32;
-    for b in out[start..].iter() {
-        c = table[((c ^ *b as u32) & 255) as usize] ^ (c >> 8);
+    {
+        let (t, d) = (&table[..], &out[start..]);
+        let mut i = 0;
+        while i < d.len() {
+            c = t[((c ^ d[i] as u32) & 255) as usize] ^ (c >> 8);
+            i += 1;
+        }
     }
     out.extend_from_slice(&(c ^ 0xFFFFFFFF).to_be_bytes());
 }
@@ -50,10 +56,21 @@ pub fn encode(w: usize, h: usize, channels: usize, px: &[u8]) -> Vec<u8> {
         z.extend_from_slice(&raw[i..i + n]);
         i += n;
     }
+    // Adler-32, reduced once every 5552 bytes, the most that cannot overflow.
     let (mut a, mut b) = (1u32, 0u32);
-    for v in raw.iter() {
-        a = (a + *v as u32) % 65521;
-        b = (b + a) % 65521;
+    {
+        let r = &raw[..];
+        let mut i = 0;
+        while i < r.len() {
+            let end = if r.len() - i > 5552 { i + 5552 } else { r.len() };
+            while i < end {
+                a += r[i] as u32;
+                b += a;
+                i += 1;
+            }
+            a %= 65521;
+            b %= 65521;
+        }
     }
     z.extend_from_slice(&((b << 16) | a).to_be_bytes());
     let mut out: Vec<u8> = vec![0x89, b'P', b'N', b'G', 13, 10, 26, 10];
