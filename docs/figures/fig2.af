@@ -1,0 +1,55 @@
+# Figure 2: (a) bytes the agent writes, (b) packages to install. Baseline y=680.
+video 1600x1000 fps=1 duration=1 gray bg=#fff
+font serif=fonts/LiberationSerif-Regular.ttf
+font bold=fonts/LiberationSerif-Bold.ttf
+
+# (a) scene source, 0..3500 bytes over 500 px
+line x=220 y=170 x2=220 y2=680 width=2 fill=0
+line x=220 y=680 x2=740 y2=680 width=2 fill=0
+line x=208 y=680 x2=220 y2=680 width=2 fill=0
+line x=208 y=537 x2=220 y2=537 width=2 fill=0
+line x=208 y=394 x2=220 y2=394 width=2 fill=0
+line x=208 y=251 x2=220 y2=251 width=2 fill=0
+text "0" font=serif size=26 align=right x=198 y=680 fill=0
+text "1000" font=serif size=26 align=right x=198 y=537 fill=0
+text "2000" font=serif size=26 align=right x=198 y=394 fill=0
+text "3000" font=serif size=26 align=right x=198 y=251 fill=0
+text "Bytes" font=serif size=28 x=220 y=135 fill=0
+rect x=370 y=459 w=150 h=441 fill=0.82
+rect x=370 y=459 w=150 h=441 stroke=2 fill=0
+text "3,090" font=serif size=28 x=370 y=212 fill=0
+rect x=590 y=606 w=150 h=148 fill=0
+text "1,031" font=bold size=28 x=590 y=505 fill=0
+text "HyperFrames" font=serif size=28 x=370 y=720 fill=0
+text "(HTML)" font=serif size=24 x=370 y=755 fill=0.3
+text "andrewframes" font=bold size=28 x=590 y=720 fill=0
+text "(.af)" font=serif size=24 x=590 y=755 fill=0.3
+text "(a) Scene source the agent writes" font=serif size=28 x=480 y=820 fill=0
+
+# (b) packages, 0..80 over 500 px
+line x=1000 y=170 x2=1000 y2=680 width=2 fill=0
+line x=1000 y=680 x2=1520 y2=680 width=2 fill=0
+line x=988 y=680 x2=1000 y2=680 width=2 fill=0
+line x=988 y=555 x2=1000 y2=555 width=2 fill=0
+line x=988 y=430 x2=1000 y2=430 width=2 fill=0
+line x=988 y=305 x2=1000 y2=305 width=2 fill=0
+line x=988 y=180 x2=1000 y2=180 width=2 fill=0
+text "0" font=serif size=26 align=right x=978 y=680 fill=0
+text "20" font=serif size=26 align=right x=978 y=555 fill=0
+text "40" font=serif size=26 align=right x=978 y=430 fill=0
+text "60" font=serif size=26 align=right x=978 y=305 fill=0
+text "80" font=serif size=26 align=right x=978 y=180 fill=0
+text "Packages" font=serif size=28 x=1000 y=135 fill=0
+rect x=1150 y=446 w=150 h=469 fill=0.82
+rect x=1150 y=446 w=150 h=469 stroke=2 fill=0
+text "75" font=serif size=28 x=1150 y=185 fill=0
+text "0" font=bold size=28 x=1370 y=650 fill=0
+line x=1295 y=679 x2=1445 y2=679 width=4 fill=0
+text "HyperFrames" font=serif size=28 x=1150 y=720 fill=0
+text "(npm)" font=serif size=24 x=1150 y=755 fill=0.3
+text "andrewframes" font=bold size=28 x=1370 y=720 fill=0
+text "(none)" font=serif size=24 x=1370 y=755 fill=0.3
+text "(b) Packages to install" font=serif size=28 x=1260 y=820 fill=0
+
+text "Figure 2. The same 8 s benchmark scene in both systems. (a) andrewframes needs 3x fewer bytes, and" font=serif size=27 align=left x=150 y=900 fill=0
+text "HyperFrames also loads 72,927 bytes of GSAP. (b) andrewframes installs nothing beyond itself." font=serif size=27 align=left x=150 y=940 fill=0
