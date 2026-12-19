@@ -184,9 +184,16 @@ fn render(s: &Scene, args: &Vec<String>) -> Result<(), String> {
         workers.push(Worker { canvas: Canvas::new(s.width, s.height), acc: Vec::new(), bytes: Vec::new() });
     }
     let mut out = std::io::stdout();
+    // While one batch renders, the batch before it is written out.
+    let mut ready: Vec<Vec<u8>> = Vec::new();
+    while ready.len() < threads {
+        ready.push(Vec::new());
+    }
+    let mut waiting = 0;
     let mut f = from;
-    while f < to {
-        let batch = if ((to - f) as usize) < threads { (to - f) as usize } else { threads };
+    while f < to || waiting > 0 {
+        let batch = if f >= to { 0 } else if ((to - f) as usize) < threads { (to - f) as usize } else { threads };
+        let mut failed = false;
         std::thread::scope(|scope| {
             let mut j = 0;
             for w in workers.iter_mut() {
@@ -199,14 +206,24 @@ fn render(s: &Scene, args: &Vec<String>) -> Result<(), String> {
                 }
                 j += 1;
             }
+            let mut k = 0;
+            while k < waiting {
+                if out.write_all(&ready[k]).is_err() {
+                    failed = true;
+                    break;
+                }
+                k += 1;
+            }
         });
+        if failed {
+            return Ok(());
+        }
         let mut j = 0;
         while j < batch {
-            if out.write_all(&workers[j].bytes).is_err() {
-                return Ok(());
-            }
+            std::mem::swap(&mut workers[j].bytes, &mut ready[j]);
             j += 1;
         }
+        waiting = batch;
         f += batch as u32;
     }
     let _ = out.flush();
