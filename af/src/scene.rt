@@ -1284,7 +1284,7 @@ pub fn warnings(s: &Scene) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut i = 0;
     while i < s.roots.len() {
-        warn(s, s.roots[i], false, true, &mut out);
+        warn(s, s.roots[i], false, true, 0.0, s.duration, &mut out);
         i += 1;
     }
     let end = num::show(s.duration);
@@ -1323,14 +1323,20 @@ pub fn warnings(s: &Scene) -> Vec<String> {
 
 /// `warnings` for one element and its children. Inside a `repeat`, copies
 /// start later (or earlier), so times there are not checked against the end.
-fn warn(s: &Scene, i: usize, in_repeat: bool, top: bool, out: &mut Vec<String>) {
+fn warn(s: &Scene, i: usize, in_repeat: bool, top: bool, from: f64, to: f64, out: &mut Vec<String>) {
     let n = &s.nodes[i];
+    // Intersect fixed bounds with the enclosing groups. Repeat copies use
+    // their own local time, so the parent's interval doesn't apply there.
+    let start = if !n.moves(FROM) && n.base[FROM] > from { n.base[FROM] } else { from };
+    let stop = if !n.moves(TO) && n.base[TO] < to { n.base[TO] } else { to };
     if !n.moves(FROM) && !n.moves(TO) && n.base[FROM] >= n.base[TO] {
         out.push(format!("{}: never shown: it starts at {} s and ends at {} s", n.at, num::show(n.base[FROM]), num::show(n.base[TO])));
     } else if !in_repeat && !n.moves(TO) && n.base[TO] <= 0.0 {
         out.push(format!("{}: never shown: it ends at {} s, at or before the start of the video", n.at, num::show(n.base[TO])));
     } else if !in_repeat && !n.moves(FROM) && n.base[FROM] >= s.duration {
         out.push(format!("{}: never shown: it starts at {} s, after the video ends ({} s)", n.at, num::show(n.base[FROM]), num::show(s.duration)));
+    } else if !in_repeat && from < to && start >= stop {
+        out.push(format!("{}: never shown: outside the enclosing group's interval ({} to {} s)", n.at, num::show(from), num::show(to)));
     }
     if !in_repeat {
         let mut p = 0;
@@ -1430,7 +1436,7 @@ fn warn(s: &Scene, i: usize, in_repeat: bool, top: bool, out: &mut Vec<String>) 
     let inside = in_repeat || n.kind == REPEAT;
     let mut k = 0;
     while k < n.children.len() {
-        warn(s, n.children[k], inside, false, out);
+        warn(s, n.children[k], inside, false, start, stop, out);
         k += 1;
     }
 }
