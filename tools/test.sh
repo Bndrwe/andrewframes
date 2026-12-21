@@ -242,10 +242,17 @@ if command -v pyftsubset >/dev/null 2>&1; then
   pyftsubset "$F" --text=12 --output-file="$t/two.ttf"
   printf 'video 640x360 fps=2 duration=1\nfont b=two.ttf\ntext "{}" font=b size=40 x=320 y=180\n  value 0:1 1:2\n' > "$t/two.af"
   has "unused digits are only a possibility" 'may show boxes if it uses' "$af" check "$t/two.af"
+  pyftsubset "$F" --text=0123456789 --output-file="$t/digits.ttf"
+  printf 'video 640x360 fps=30 duration=1\nfont b=digits.ttf\ntext "{}" font=b size=40 x=320 y=180\n  value 0:0 1:100 inback\n' > "$t/back.af"
+  has "inback can need a minus sign" 'font lacks -' "$af" check "$t/back.af"
+  sed 's/ inback/ linear/' "$t/back.af" > "$t/linear.af"
+  has "linear count needs no minus sign" '"warnings":[]' "$af" check "$t/linear.af"
 fi
 printf 'video 64x64 fps=1 duration=1\nfont b=%s\ntext "1234.00" font=b size=52 x=32 y=32\ntext "{}" font=b value=1234 decimals=2 size=52 x=32 y=32\n' "$F" > "$t/wide.af"
 has "warns: wide literal" 'line 3: the text runs off the frame' "$af" check "$t/wide.af"
 has "warns: wide static counter" 'line 4: the text runs off the frame' "$af" check "$t/wide.af"
+printf 'video 64x64 fps=1 duration=1\nfont b=%s\ntext "1234.00" font=b size=52 x=32 y=32\n  reveal 0:0 1:0\n' "$F" > "$t/hidden.af"
+has "hidden text does not overflow" '"warnings":[]' "$af" check "$t/hidden.af"
 # decimals renders exactly the text it stands for.
 same() { # name, text with {} and options, the plain text it must equal
   printf 'video 160x64 fps=1 duration=1 gray\nfont b=%s\ntext "%s" font=b size=30 x=80 y=32 %s\n' "$F" "{}" "$2" > "$t/d1.af"

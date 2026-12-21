@@ -929,20 +929,37 @@ impl Node {
             None => false,
         }
     }
-    /// Keyframes can replace the base value with a single constant.
-    fn varies(&self, p: usize) -> bool {
+    /// Conservative limits for the scene checker. A track replaces the base.
+    fn bounds(&self, p: usize) -> (f64, f64) {
         match &self.tracks[p] {
             Some(tr) => {
+                // Back and elastic can overshoot by just over 10% and 37%
+                // respectively. In-out applies its curve to two half steps.
+                let extra = match tr.ease.curve {
+                    ease::Curve::Back => 0.101,
+                    ease::Curve::Elastic => 0.374,
+                    _ => 0.0,
+                };
+                let (before, after) = match tr.ease.side {
+                    ease::Side::In => (extra, 0.0),
+                    ease::Side::Out => (0.0, extra),
+                    ease::Side::Both => (extra * 0.5, extra * 0.5),
+                };
+                let (mut low, mut high) = (tr.keys[1], tr.keys[1]);
                 let mut k = 3;
                 while k < tr.keys.len() {
-                    if tr.keys[k] != tr.keys[1] {
-                        return true;
-                    }
+                    let (a, b) = (tr.keys[k - 2], tr.keys[k]);
+                    let x = a - (b - a) * before;
+                    let y = b + (b - a) * after;
+                    if x < low { low = x; }
+                    if x > high { high = x; }
+                    if y < low { low = y; }
+                    if y > high { high = y; }
                     k += 2;
                 }
-                false
+                (low, high)
             }
-            None => false,
+            None => (self.base[p], self.base[p]),
         }
     }
 }
@@ -1327,7 +1344,9 @@ fn warn(s: &Scene, i: usize, in_repeat: bool, top: bool, out: &mut Vec<String>) 
     }
     if n.kind == TEXT {
         let font = &s.fonts[n.font];
-        let changing = n.text.contains("{}") && (n.varies(VALUE) || n.varies(DECIMALS));
+        let (low, high) = n.bounds(VALUE);
+        let (fewest, most) = n.bounds(DECIMALS);
+        let changing = n.text.contains("{}") && (low != high || fewest != most);
         let mut chars = if changing {
             n.text.replace("{}", "")
         } else {
@@ -1335,39 +1354,10 @@ fn warn(s: &Scene, i: usize, in_repeat: bool, top: bool, out: &mut Vec<String>) 
         };
         if changing {
             chars.push_str("0123456789");
-            // A '.' if `decimals` is ever 1 or more; a '-' if `value` is ever set below 0
-            // (a track replaces the base value, so then only its keys count).
-            let (mut dot, mut negative) = (n.base[DECIMALS] >= 1.0, n.base[VALUE] < 0.0);
-            match &n.tracks[DECIMALS] {
-                Some(tr) => {
-                    dot = false;
-                    let mut k = 1;
-                    while k < tr.keys.len() {
-                        if tr.keys[k] >= 1.0 {
-                            dot = true;
-                        }
-                        k += 2;
-                    }
-                }
-                None => {}
-            }
-            match &n.tracks[VALUE] {
-                Some(tr) => {
-                    negative = false;
-                    let mut k = 1;
-                    while k < tr.keys.len() {
-                        if tr.keys[k] < 0.0 {
-                            negative = true;
-                        }
-                        k += 2;
-                    }
-                }
-                None => {}
-            }
-            if dot {
+            if most >= 1.0 {
                 chars.push('.');
             }
-            if negative {
+            if low < 0.0 {
                 chars.push('-');
             }
         }
@@ -1397,8 +1387,9 @@ fn warn(s: &Scene, i: usize, in_repeat: bool, top: bool, out: &mut Vec<String>) 
             out.push(format!("{}: the font has no glyph for {} (drawn as boxes); use another font or other characters", n.at, list));
         }
         // Text wider than the frame, when nothing about its size or place moves.
+        let (_, reveal) = n.bounds(REVEAL);
         if top && !changing && !n.moves(X) && !n.moves(SIZE) && !n.moves(SCALE) && !n.moves(TRACKING) && !n.moves(ALIGN) && !n.moves(ROTATE) && n.base[ROTATE] == 0.0
-            && (n.moves(REVEAL) || n.base[REVEAL] >= 0.999)
+            && reveal >= 0.999
         {
             let (size, sc) = (narrow(n.base[SIZE]), narrow(n.base[SCALE]));
             let parts: Vec<&str> = chars.split("\n").collect();
