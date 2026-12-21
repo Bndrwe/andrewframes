@@ -1,0 +1,346 @@
+//! Arabic text: joins letters into their initial, medial, final and isolated
+//! forms, makes lam-alef ligatures, and puts a line in visual order so right to
+//! left runs read right to left, with numbers and Latin words kept left to
+//! right inside them.
+//!
+//! Joined forms are the Unicode presentation forms (U+FB50..U+FEFF), which
+//! fonts such as Noto Naskh Arabic and Amiri map in their cmap, so this needs
+//! no GSUB tables. Bidi is the common case of UAX #9 for one line: levels 0 to
+//! 2, no explicit embeddings.
+
+/// A line laid out for drawing, in visual order (left to right on screen).
+/// `cps`: code point to draw. `base`: the plain letter, to draw if the font has
+/// no glyph for the joined form. `slot`: reading position, for staggered
+/// entrances. `mark`: a vowel mark, drawn over the glyph before it. `glue`: this
+/// glyph joins the next one on screen, so tracking must not part them.
+pub fn shape(s: &str) -> (Vec<u32>, Vec<u32>, Vec<usize>, Vec<bool>, Vec<bool>) {
+    let mut text: Vec<u32> = Vec::new();
+    for ch in s.chars() {
+        let cp = ch as u32;
+        if cp >= 32 {
+            text.push(cp); // control characters draw nothing
+        }
+    }
+    let n = text.len();
+
+    // Joined forms, one unit per letter (or lam-alef pair) with its marks after it.
+    let mut cps: Vec<u32> = Vec::new();
+    let mut base: Vec<u32> = Vec::new();
+    let mut mark: Vec<bool> = Vec::new();
+    let mut ustart: Vec<usize> = Vec::new();
+    let mut ucp: Vec<u32> = Vec::new();
+    let mut ujoin: Vec<bool> = Vec::new();
+    let mut i = 0;
+    while i < n {
+        let cp = text[i];
+        if kind(cp) == MARK {
+            cps.push(cp);
+            base.push(cp);
+            mark.push(true);
+            i += 1;
+            continue;
+        }
+        let prev = neighbor(&text, i, false);
+        let joins_prev = (kind(cp) == DUAL || kind(cp) == RIGHT || kind(cp) == CAUSING)
+            && (prev == DUAL || prev == CAUSING);
+        ustart.push(cps.len());
+        ucp.push(cp);
+        let alef = if cp == 0x0644 { next_letter(&text, i) } else { n };
+        let lig = if alef < n { lam_alef(text[alef]) } else { 0 };
+        if lig != 0 {
+            // lam then alef: one glyph, which never joins what follows.
+            cps.push(if joins_prev { lig + 1 } else { lig });
+            base.push(cp);
+            mark.push(false);
+            ujoin.push(false);
+            let mut j = i + 1;
+            while j < alef {
+                cps.push(text[j]);
+                base.push(text[j]);
+                mark.push(true);
+                j += 1;
+            }
+            i = alef + 1;
+            continue;
+        }
+        let next = neighbor(&text, i, true);
+        let joins_next = (kind(cp) == DUAL || kind(cp) == CAUSING)
+            && (next == DUAL || next == RIGHT || next == CAUSING);
+        let f = form0(cp);
+        let shown = if f == 0 {
+            cp
+        } else if kind(cp) == DUAL && joins_prev && joins_next {
+            f + 3
+        } else if kind(cp) == DUAL && joins_next {
+            f + 2
+        } else if joins_prev {
+            f + 1
+        } else {
+            f
+        };
+        cps.push(shown);
+        base.push(cp);
+        mark.push(false);
+        ujoin.push(joins_next);
+        i += 1;
+    }
+    let units = ustart.len();
+    if units > 0 {
+        ustart[0] = 0; // marks before the first letter go with it
+    }
+    ustart.push(cps.len());
+
+    // Bidi levels per unit.
+    let mut rtl_para = false;
+    let mut u = 0;
+    while u < units {
+        let c = class(ucp[u]);
+        if c == R || c == L {
+            rtl_para = c == R;
+            break;
+        }
+        u += 1;
+    }
+    let para = if rtl_para { R } else { L };
+    // Resolved direction of each unit: R or L, with numbers taking the
+    // direction of the strong letter before them (W2, W7).
+    let mut dir: Vec<u32> = Vec::new();
+    let mut last = para;
+    u = 0;
+    while u < units {
+        let c = class(ucp[u]);
+        if c == R || c == L {
+            last = c;
+        }
+        dir.push(if c == NUM { if last == R { R } else { L } } else { c });
+        u += 1;
+    }
+    let mut level: Vec<u32> = Vec::new();
+    u = 0;
+    while u < units {
+        let c = class(ucp[u]);
+        let d = if c == NEUTRAL {
+            // N1, N2: a run of neutrals takes the direction around it, if both
+            // sides agree, else the paragraph's.
+            let mut a = u;
+            let mut left = para;
+            while a > 0 {
+                a -= 1;
+                if class(ucp[a]) != NEUTRAL {
+                    left = dir[a];
+                    break;
+                }
+            }
+            let mut b = u + 1;
+            let mut right = para;
+            while b < units {
+                if class(ucp[b]) != NEUTRAL {
+                    right = dir[b];
+                    break;
+                }
+                b += 1;
+            }
+            if left == right { left } else { para }
+        } else {
+            dir[u]
+        };
+        let lv = if c == NUM {
+            if rtl_para || d == R { 2 } else { 0 }
+        } else if rtl_para {
+            if d == R { 1 } else { 2 }
+        } else if d == R {
+            1
+        } else {
+            0
+        };
+        level.push(lv);
+        u += 1;
+    }
+
+    // L2: reverse every run at level 2 or more, then at 1 or more.
+    let mut order: Vec<usize> = Vec::new();
+    u = 0;
+    while u < units {
+        order.push(u);
+        u += 1;
+    }
+    let mut lv = 2;
+    while lv >= 1 {
+        let mut a = 0;
+        while a < units {
+            if level[order[a]] >= lv {
+                let mut b = a;
+                while b + 1 < units && level[order[b + 1]] >= lv {
+                    b += 1;
+                }
+                let (mut x, mut y) = (a, b);
+                while x < y {
+                    let t = order[x];
+                    order[x] = order[y];
+                    order[y] = t;
+                    x += 1;
+                    y -= 1;
+                }
+                a = b + 1;
+            } else {
+                a += 1;
+            }
+        }
+        lv -= 1;
+    }
+
+    // Emit glyphs in visual order, each letter followed by its marks.
+    let (mut vcps, mut vbase, mut vslot, mut vmark, mut vglue) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut v = 0;
+    while v < units {
+        let w = order[v];
+        let glued = if v + 1 < units {
+            let x = order[v + 1];
+            (x + 1 == w && ujoin[x]) || (w + 1 == x && ujoin[w])
+        } else {
+            false
+        };
+        let mut g = ustart[w];
+        while g < ustart[w + 1] {
+            let cp = if level[w] % 2 == 1 { mirror(cps[g]) } else { cps[g] };
+            vcps.push(cp);
+            vbase.push(if level[w] % 2 == 1 { mirror(base[g]) } else { base[g] });
+            vslot.push(w);
+            vmark.push(mark[g]);
+            vglue.push(glued);
+            g += 1;
+        }
+        v += 1;
+    }
+    // A line of marks alone has no units.
+    if units == 0 {
+        let mut g = 0;
+        while g < cps.len() {
+            vcps.push(cps[g]);
+            vbase.push(base[g]);
+            vslot.push(0);
+            vmark.push(false);
+            vglue.push(false);
+            g += 1;
+        }
+    }
+    (vcps, vbase, vslot, vmark, vglue)
+}
+
+const NONE: u32 = 0;
+const RIGHT: u32 = 1;
+const DUAL: u32 = 2;
+const CAUSING: u32 = 3;
+const MARK: u32 = 4;
+
+/// Joining type: does this letter connect to the one before it, after it, both?
+fn kind(cp: u32) -> u32 {
+    if (cp >= 0x064B && cp <= 0x065F) || cp == 0x0670 || (cp >= 0x06D6 && cp <= 0x06ED && cp != 0x06DD && cp != 0x06DE && cp != 0x06E5 && cp != 0x06E6 && cp != 0x06E9) {
+        return MARK;
+    }
+    if cp == 0x0640 || cp == 0x200D {
+        return CAUSING;
+    }
+    if cp == 0x0622 || cp == 0x0623 || cp == 0x0624 || cp == 0x0625 || cp == 0x0627 || cp == 0x0629
+        || (cp >= 0x062F && cp <= 0x0632) || cp == 0x0648 || cp == 0x0649 || cp == 0x0698
+    {
+        return RIGHT;
+    }
+    if cp == 0x0626 || cp == 0x0628 || (cp >= 0x062A && cp <= 0x062E) || (cp >= 0x0633 && cp <= 0x063A)
+        || (cp >= 0x0641 && cp <= 0x0647) || cp == 0x064A
+        || cp == 0x067E || cp == 0x0686 || cp == 0x06A4 || cp == 0x06A9 || cp == 0x06AF || cp == 0x06CC
+    {
+        return DUAL;
+    }
+    NONE
+}
+
+/// The isolated presentation form; final, initial and medial follow it.
+fn form0(cp: u32) -> u32 {
+    if cp >= 0x0621 && cp <= 0x064A {
+        let t: u32 = match cp - 0x0621 {
+            0 => 0xFE80, 1 => 0xFE81, 2 => 0xFE83, 3 => 0xFE85, 4 => 0xFE87, 5 => 0xFE89,
+            6 => 0xFE8D, 7 => 0xFE8F, 8 => 0xFE93, 9 => 0xFE95, 10 => 0xFE99, 11 => 0xFE9D,
+            12 => 0xFEA1, 13 => 0xFEA5, 14 => 0xFEA9, 15 => 0xFEAB, 16 => 0xFEAD, 17 => 0xFEAF,
+            18 => 0xFEB1, 19 => 0xFEB5, 20 => 0xFEB9, 21 => 0xFEBD, 22 => 0xFEC1, 23 => 0xFEC5,
+            24 => 0xFEC9, 25 => 0xFECD, 32 => 0xFED1, 33 => 0xFED5, 34 => 0xFED9, 35 => 0xFEDD,
+            36 => 0xFEE1, 37 => 0xFEE5, 38 => 0xFEE9, 39 => 0xFEED, 40 => 0xFEEF, 41 => 0xFEF1,
+            _ => 0,
+        };
+        return t;
+    }
+    if cp == 0x067E { return 0xFB56; }
+    if cp == 0x0686 { return 0xFB7A; }
+    if cp == 0x0698 { return 0xFB8A; }
+    if cp == 0x06A4 { return 0xFB6A; }
+    if cp == 0x06A9 { return 0xFB8E; }
+    if cp == 0x06AF { return 0xFB92; }
+    if cp == 0x06CC { return 0xFBFC; }
+    0
+}
+
+/// The isolated lam-alef ligature for this alef, or 0. Its final form is + 1.
+fn lam_alef(cp: u32) -> u32 {
+    if cp == 0x0622 { 0xFEF5 } else if cp == 0x0623 { 0xFEF7 } else if cp == 0x0625 { 0xFEF9 } else if cp == 0x0627 { 0xFEFB } else { 0 }
+}
+
+/// Joining type of the nearest letter before (or after) `i`, skipping marks.
+fn neighbor(text: &Vec<u32>, i: usize, after: bool) -> u32 {
+    let mut j = i;
+    loop {
+        if after {
+            j += 1;
+            if j >= text.len() {
+                return NONE;
+            }
+        } else {
+            if j == 0 {
+                return NONE;
+            }
+            j -= 1;
+        }
+        let k = kind(text[j]);
+        if k != MARK {
+            return k;
+        }
+    }
+}
+
+/// Index of the next letter after `i`, skipping marks, or `text.len()`.
+fn next_letter(text: &Vec<u32>, i: usize) -> usize {
+    let mut j = i + 1;
+    while j < text.len() && kind(text[j]) == MARK {
+        j += 1;
+    }
+    j
+}
+
+const L: u32 = 1;
+const R: u32 = 2;
+const NUM: u32 = 3;
+const NEUTRAL: u32 = 4;
+
+/// Bidi class, simplified: right-to-left letters, left-to-right letters,
+/// digits, and everything else.
+fn class(cp: u32) -> u32 {
+    if (cp >= 0x30 && cp <= 0x39) || (cp >= 0x0660 && cp <= 0x0669) || (cp >= 0x06F0 && cp <= 0x06F9) {
+        return NUM;
+    }
+    if (cp >= 0x0590 && cp <= 0x08FF) || (cp >= 0xFB1D && cp <= 0xFDFF) || (cp >= 0xFE70 && cp <= 0xFEFE) {
+        return if kind(cp) == MARK || cp == 0x060C || cp == 0x061B || cp == 0x061F || cp == 0x066A || cp == 0x066B || cp == 0x066C { NEUTRAL } else { R };
+    }
+    if (cp >= 0x41 && cp <= 0x5A) || (cp >= 0x61 && cp <= 0x7A) || (cp >= 0xC0 && cp <= 0x024F && cp != 0xD7 && cp != 0xF7) || (cp >= 0x0370 && cp < 0x0590) || cp >= 0x1000 && cp < 0x2000 || (cp >= 0x3000 && cp < 0xFB1D) {
+        return L;
+    }
+    NEUTRAL
+}
+
+/// Brackets face the other way in right-to-left text.
+fn mirror(cp: u32) -> u32 {
+    if cp == 0x28 { 0x29 } else if cp == 0x29 { 0x28 }
+    else if cp == 0x5B { 0x5D } else if cp == 0x5D { 0x5B }
+    else if cp == 0x7B { 0x7D } else if cp == 0x7D { 0x7B }
+    else if cp == 0x3C { 0x3E } else if cp == 0x3E { 0x3C }
+    else if cp == 0xAB { 0xBB } else if cp == 0xBB { 0xAB }
+    else { cp }
+}

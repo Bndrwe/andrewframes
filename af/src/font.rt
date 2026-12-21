@@ -93,7 +93,11 @@ impl Font {
     }
 
     pub fn glyph(&self, c: char) -> u32 {
-        let cp = c as u32;
+        self.glyph_cp(c as u32)
+    }
+
+    /// Glyph id for a code point, 0 if the font has none.
+    pub fn glyph_cp(&self, cp: u32) -> u32 {
         let t = self.cmap;
         if self.format == 12 {
             let groups = self.u32(t + 12) as usize;
@@ -281,31 +285,67 @@ impl Font {
         }
     }
 
-    /// Glyph ids and pen positions for a line of `size` px text, and its width.
-    /// `tracking` is extra space per letter, in em. Control characters (tabs,
-    /// line breaks) are skipped rather than drawn as missing-glyph boxes.
-    /// With `tabular`, every digit takes the same width, centered in it.
-    pub fn layout(&self, s: &str, size: f32, tracking: f32, tabular: bool) -> (Vec<u32>, Vec<f32>, f32) {
+    /// Horizontal extent of a glyph's outline in font units, from its header.
+    fn xspan(&self, id: u32) -> (f32, f32) {
+        if id >= self.glyphs {
+            return (0.0, 0.0);
+        }
+        let i = id as usize;
+        let (a, b) = if self.long_loca {
+            (self.u32(self.loca + 4 * i) as usize, self.u32(self.loca + 4 * i + 4) as usize)
+        } else {
+            (self.u16(self.loca + 2 * i) as usize * 2, self.u16(self.loca + 2 * i + 2) as usize * 2)
+        };
+        if b <= a {
+            return (0.0, 0.0);
+        }
+        let start = self.glyf + a;
+        (self.i16(start + 2), self.i16(start + 6))
+    }
+
+    /// Glyph ids and pen positions for a line of `size` px text, its width, and
+    /// each glyph's reading position (for staggered entrances). `tracking` is
+    /// extra space per letter, in em; `tabular` gives digits one width. Arabic
+    /// is joined and the line put in visual order (see arabic.rt); tracking
+    /// never parts joined letters. Control characters (tabs, line breaks) draw
+    /// nothing.
+    pub fn layout(&self, s: &str, size: f32, tracking: f32, tabular: bool) -> (Vec<u32>, Vec<f32>, f32, Vec<usize>) {
         let k = size / self.upem;
+        let (cps, base, slot, mark, glue) = crate::arabic::shape(s);
         let (mut ids, mut xs) = (Vec::new(), Vec::new());
         let mut x = 0.0f32;
-        for ch in s.chars() {
-            let cp = ch as u32;
-            if cp < 32 {
-                continue;
+        let mut last = 0.0f32; // left edge and width of the last letter, for marks
+        let mut lastw = 0.0f32;
+        let mut tracked = false;
+        let mut i = 0;
+        while i < cps.len() {
+            let cp = cps[i];
+            let mut id = self.glyph_cp(cp);
+            if id == 0 {
+                id = self.glyph_cp(base[i]);
             }
-            let id = self.glyph(ch);
             ids.push(id);
-            if tabular && cp >= 48 && cp <= 57 {
-                xs.push(x + (self.digit - self.advance(id)) * k / 2.0);
-                x += self.digit * k + tracking * size;
+            if mark[i] {
+                // Centered over its letter: no GPOS, so this is the usual place.
+                let (x0, x1) = self.xspan(id);
+                xs.push(last + lastw / 2.0 - (x0 + x1) / 2.0 * k);
             } else {
-                xs.push(x);
-                x += self.advance(id) * k + tracking * size;
+                last = x;
+                tracked = !glue[i];
+                if tabular && cp >= 48 && cp <= 57 {
+                    lastw = self.digit * k;
+                    xs.push(x + (self.digit - self.advance(id)) * k / 2.0);
+                    x += if tracked { self.digit * k + tracking * size } else { self.digit * k };
+                } else {
+                    lastw = self.advance(id) * k;
+                    xs.push(x);
+                    x += if tracked { self.advance(id) * k + tracking * size } else { self.advance(id) * k };
+                }
             }
+            i += 1;
         }
-        let w = if ids.len() == 0 { 0.0 } else { x - tracking * size };
-        (ids, xs, w)
+        let w = if ids.len() == 0 { 0.0 } else if tracked { x - tracking * size } else { x };
+        (ids, xs, w, slot)
     }
 }
 
