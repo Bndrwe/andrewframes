@@ -2,7 +2,7 @@
 // tools/build.sh /path/to/rattle && build/af. A nonzero exit identifies the failed check.
 mod num;
 mod paint;
-use paint::{Canvas, Color};
+use paint::{Canvas, Color, Paint, Path};
 
 fn solid(c: &Canvas, red: f32, alpha: f32) -> bool {
     let mut i = 0;
@@ -18,7 +18,7 @@ fn solid(c: &Canvas, red: f32, alpha: f32) -> bool {
 fn main() -> u8 {
     let red = Color { r: 1.0, g: 0.0, b: 0.0 };
     let black = Color { r: 0.0, g: 0.0, b: 0.0 };
-    let mut c = Canvas::new(3, 2);
+    let mut c = Canvas::new(8, 6);
     c.clear(red, 1.0);
     c.layer();
     c.clear(red, 1.0);
@@ -31,5 +31,10 @@ fn main() -> u8 {
     if !solid(&c, 0.5, 1.0) { return 3; }
     c.clear(black, 1.0);
     if !solid(&c, 0.0, 1.0) { return 4; }
+    // Clear a nonzero-offset rectangle without changing the background color.
+    c.fill(&Path::rect(3.0, 2.0, 2.0, 2.0, 0.0), Paint::Solid(red));
+    if solid(&c, 0.0, 1.0) { return 5; }
+    c.clear(black, 1.0);
+    if !solid(&c, 0.0, 1.0) { return 6; }
     0
 }
