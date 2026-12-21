@@ -9,7 +9,7 @@ af turns a text file (`.af`) into video. `AGENTS.md` at the repository root is t
 
 ## Setup
 
-The binary is `build/af-o3` (`tools/build-o3.sh`, Rattle's optimizing compiler, the fast one) or `build/af` (`tools/build.sh`, Rattle's stage0 alone). ffmpeg must be on the PATH. Run `tools/test.sh` once: if it ends with `all passed`, af works here.
+The binary is `build/af-o3` (`tools/build-o3.sh`, Rattle's optimizing compiler, the fast one) or `build/af` (`tools/build.sh`, Rattle's stage0 alone). On macOS, arm64 Linux or any machine without Rattle, `tools/build-rustc.sh` builds `build/af` from the same sources with rustc in seconds. ffmpeg must be on the PATH. Run `tools/test.sh` once: if it ends with `all passed`, af works here.
 
 ## Making motion graphics
 
