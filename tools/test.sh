@@ -113,6 +113,27 @@ has "warns: never shown" "'$af' check '$t/warn.af'" 'line 3: never shown'
 has "warns: text off frame" "'$af' check '$t/warn.af'" 'runs off the frame'
 has "warns: keyframe after end" "'$af' check '$t/warn.af'" 'line 5: its last'
 has "no warnings on launch" "'$af' check '$L'" '"warnings":[]'
+printf 'video 640x360 fps=30 duration=2\nrect x=10 from=3 to=4\nsfx typing at=0.5 to=5\nsfx boom at=3\n' > "$t/warn2.af"
+has "warns: starts after the end" "'$af' check '$t/warn2.af'" 'line 2: never shown: it starts at 3 s, after'
+has "warns: sfx runs past the end" "'$af' check '$t/warn2.af'" 'line 3: sfx typing runs to 5 s'
+has "warns: sfx starts after the end" "'$af' check '$t/warn2.af'" 'line 4: sfx boom at 3 s starts after'
+# decimals renders exactly the text it stands for.
+same() { # name, text with {} and options, the plain text it must equal
+  printf 'video 160x64 fps=1 duration=1 gray\nfont b=%s\ntext "%s" font=b size=30 x=80 y=32 %s\n' "$F" "{}" "$2" > "$t/d1.af"
+  printf 'video 160x64 fps=1 duration=1 gray\nfont b=%s\ntext "%s" font=b size=30 x=80 y=32\n' "$F" "$3" > "$t/d2.af"
+  a=$("$af" render "$t/d1.af" --to 1 2>/dev/null | cksum); b=$("$af" render "$t/d2.af" --to 1 2>/dev/null | cksum)
+  [ "$a" = "$b" ] && [ "${a%% *}" != "4294967295" ] && ok "$1" || no "$1 ($a vs $b)"
+}
+same "decimals=2 draws 1.77" "value=1.77 decimals=2" "1.77"
+same "decimals=1 pads 3 to 3.0" "value=3 decimals=1" "3.0"
+same "decimals rounds 9.996 up to 10.00" "value=9.996 decimals=2" "10.00"
+same "decimals drops the sign of -0.004" "value=-0.004 decimals=2" "0.00"
+same "decimals=3 on -2.5" "value=-2.5 decimals=3" "-2.500"
+# poly fills inside its corners and nowhere else.
+printf 'video 64x64 fps=1 duration=1 gray\npoly "0,0 40,0 0,40" x=10 y=10 fill=1\n' > "$t/poly.af"
+frame "$t/poly.af"
+i=$(pix 18 18 | tr -d ' '); o=$(pix 45 45 | tr -d ' ')
+[ "${i:-0}" -gt 200 ] && [ "${o:-255}" -lt 30 ] && ok "poly fills inside only (in $i, out $o)" || no "poly fills inside only (in $i, out $o)"
 printf 'video 640x360 fps=30 duration=1\nfont b=%s\ntext "{}x" font=b value=1.77 decimals=2 size=80 x=320 y=180\npoly "0,0 120,0 60,90" x=300 y=60 fill=0.8\n' "$F" > "$t/r2.af"
 has "decimals and poly" "'$af' still '$t/r2.af' 0.5 '$t/r2.png'" '"ok":true'
 printf 'video 64x64 fps=1 duration=1\npoly "0,0 10,0"\n' > "$t/badpoly.af"

@@ -194,6 +194,10 @@ pub struct Scene {
     pub clips: Vec<Clip>,
     /// The line being parsed, as warnings name it.
     here: String,
+    /// Where each audio, sfx and clip line was written, for warnings.
+    audio_at: Vec<String>,
+    sfx_at: Vec<String>,
+    clip_at: Vec<String>,
 }
 
 impl Scene {
@@ -342,6 +346,9 @@ pub fn parse(src: &str, dir: &str) -> Result<Scene, String> {
         sfx: Vec::new(),
         clips: Vec::new(),
         here: String::new(),
+        audio_at: Vec::new(),
+        sfx_at: Vec::new(),
+        clip_at: Vec::new(),
     };
     let mut open: Vec<usize> = Vec::new();
     lines(&mut s, &mut open, src, dir, 0, "")?;
@@ -480,6 +487,7 @@ fn line(s: &mut Scene, open: &mut Vec<usize>, raw: &str, dir: &str) -> Result<()
             i += 1;
         }
         s.audio.push(a);
+        s.audio_at.push(s.here.clone());
         return Ok(());
     }
     if head == "sfx" {
@@ -522,6 +530,7 @@ fn line(s: &mut Scene, open: &mut Vec<usize>, raw: &str, dir: &str) -> Result<()
             return Err(String::from("clip times are seconds from 0, and to= comes after from="));
         }
         s.clips.push(c);
+        s.clip_at.push(s.here.clone());
         return Ok(());
     }
     if let Some(kind) = index_of(&KINDS, head) {
@@ -624,6 +633,7 @@ fn sfx(s: &mut Scene, t: &Vec<String>) -> Result<(), String> {
         i += 1;
     }
     s.sfx.push(x);
+    s.sfx_at.push(s.here.clone());
     Ok(())
 }
 
@@ -1167,15 +1177,18 @@ pub fn warnings(s: &Scene) -> Vec<String> {
     let end = num::show(s.duration);
     let mut k = 0;
     while k < s.sfx.len() {
-        if s.sfx[k].at >= s.duration {
-            out.push(format!("sfx {} at {} s starts after the video ends ({} s)", SOUNDS[s.sfx[k].kind], num::show(s.sfx[k].at), end));
+        let x = s.sfx[k];
+        if x.at >= s.duration {
+            out.push(format!("{}: sfx {} at {} s starts after the video ends ({} s)", s.sfx_at[k], SOUNDS[x.kind], num::show(x.at), end));
+        } else if x.to > s.duration + 0.0005 {
+            out.push(format!("{}: sfx {} runs to {} s, past the video's end ({} s): the rest is cut", s.sfx_at[k], SOUNDS[x.kind], num::show(x.to), end));
         }
         k += 1;
     }
     let mut k = 0;
     while k < s.audio.len() {
         if s.audio[k].at >= s.duration {
-            out.push(format!("audio {} at {} s starts after the video ends ({} s)", s.audio[k].path, num::show(s.audio[k].at), end));
+            out.push(format!("{}: audio {} at {} s starts after the video ends ({} s)", s.audio_at[k], s.audio[k].path, num::show(s.audio[k].at), end));
         }
         k += 1;
     }
@@ -1183,10 +1196,10 @@ pub fn warnings(s: &Scene) -> Vec<String> {
     while k < s.clips.len() {
         let c = &s.clips[k];
         if c.at >= s.duration {
-            out.push(format!("clip {} at {} s starts after the video ends ({} s)", c.path, num::show(c.at), end));
+            out.push(format!("{}: clip {} at {} s starts after the video ends ({} s)", s.clip_at[k], c.path, num::show(c.at), end));
         } else if let Some(e) = c.end() {
             if e > s.duration + 0.0005 {
-                out.push(format!("clip {} runs to {} s, past the video's end ({} s): the rest is cut", c.path, num::show(e), end));
+                out.push(format!("{}: clip {} runs to {} s, past the video's end ({} s): the rest is cut", s.clip_at[k], c.path, num::show(e), end));
             }
         }
         k += 1;
@@ -1200,6 +1213,8 @@ fn warn(s: &Scene, i: usize, in_repeat: bool, top: bool, out: &mut Vec<String>) 
     let n = &s.nodes[i];
     if !n.moves(FROM) && !n.moves(TO) && n.base[FROM] >= n.base[TO] {
         out.push(format!("{}: never shown: it starts at {} s and ends at {} s", n.at, num::show(n.base[FROM]), num::show(n.base[TO])));
+    } else if !in_repeat && !n.moves(FROM) && n.base[FROM] >= s.duration {
+        out.push(format!("{}: never shown: it starts at {} s, after the video ends ({} s)", n.at, num::show(n.base[FROM]), num::show(s.duration)));
     }
     if !in_repeat {
         let mut p = 0;
