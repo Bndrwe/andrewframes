@@ -107,6 +107,19 @@ typing "typing with to before at is silent" "at=0.6 to=0.2" silent
 typing "typing with to equal to at is silent" "at=0.6 to=0.6" silent
 typing "typing with a negative to is silent" "at=0.6 to=-1" silent
 
+# Round 2: warnings, decimals, poly, sheet ranges.
+printf 'video 640x360 fps=30 duration=2\nfont b=%s\ncircle x=10 r=4 from=3\ntext "Wide enough to leave the frame" font=b size=200 x=320 y=180\n  opacity 0:0 5:1\n' "$F" > "$t/warn.af"
+has "warns: never shown" "'$af' check '$t/warn.af'" 'line 3: never shown'
+has "warns: text off frame" "'$af' check '$t/warn.af'" 'runs off the frame'
+has "warns: keyframe after end" "'$af' check '$t/warn.af'" 'line 5: its last'
+has "no warnings on launch" "'$af' check '$L'" '"warnings":[]'
+printf 'video 640x360 fps=30 duration=1\nfont b=%s\ntext "{}x" font=b value=1.77 decimals=2 size=80 x=320 y=180\npoly "0,0 120,0 60,90" x=300 y=60 fill=0.8\n' "$F" > "$t/r2.af"
+has "decimals and poly" "'$af' still '$t/r2.af' 0.5 '$t/r2.png'" '"ok":true'
+printf 'video 64x64 fps=1 duration=1\npoly "0,0 10,0"\n' > "$t/badpoly.af"
+has "poly needs 3 corners" "'$af' check '$t/badpoly.af'" 'line 2: poly needs'
+has "sheet range" "'$af' sheet '$L' '$t/range.png' 6 1 2" '"from":1,"to":2'
+has "sheet range checked" "'$af' sheet '$L' '$t/range.png' 6 2 1" 'FROM < TO'
+
 # Render a short scene to MP4.
 cat > "$t/short.af" <<AF
 video 640x360 fps=30 duration=1 gray

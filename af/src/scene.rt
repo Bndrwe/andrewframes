@@ -6,12 +6,13 @@
 use crate::ease::{self, Ease, SNAP};
 use crate::font::Font;
 use crate::num::{self, fd, fl, narrow, wide};
-use crate::paint::{cell, clampf, cos, gray, hash, sin, Canvas, Color, Paint, Path, IDENTITY, PI};
+use crate::paint::{cell, clampf, cos, gray, hash, sin, Canvas, Color, Paint, Path, Seg, IDENTITY, PI};
 
-pub const PROPS: [&str; 41] = [
+pub const PROPS: [&str; 42] = [
     "x", "y", "x2", "y2", "w", "h", "r", "width", "size", "scale", "rotate", "opacity", "blur", "tracking",
     "radius", "sweep", "angle", "draw", "stagger", "rise", "ldur", "lstart", "reveal", "fill", "from", "to",
     "align", "stroke", "px", "py", "value", "n", "cols", "dx", "dy", "dt", "reach", "life", "inner", "outer", "len",
+    "decimals",
 ];
 const X: usize = 0;
 const Y: usize = 1;
@@ -54,9 +55,10 @@ const LIFE: usize = 37;
 const INNER: usize = 38;
 const OUTER: usize = 39;
 const LEN: usize = 40;
-const COUNT: usize = 41;
+const DECIMALS: usize = 41;
+const COUNT: usize = 42;
 
-pub const KINDS: [&str; 9] = ["text", "rect", "circle", "ring", "line", "group", "repeat", "burst", "rays"];
+pub const KINDS: [&str; 10] = ["text", "rect", "circle", "ring", "line", "group", "repeat", "burst", "rays", "poly"];
 pub const TEXT: usize = 0;
 const RECT: usize = 1;
 const CIRCLE: usize = 2;
@@ -66,6 +68,7 @@ const GROUP: usize = 5;
 const REPEAT: usize = 6;
 const BURST: usize = 7;
 const RAYS: usize = 8;
+const POLY: usize = 9;
 
 /// A default that depends on the `video` line, resolved after parsing.
 const UNSET: f64 = 1.0e15;
@@ -103,6 +106,8 @@ pub struct Track {
     ease: Ease,
     /// Inside a `repeat`, this track's own delay per copy, if it has one.
     dt: Option<f64>,
+    /// Where it was written ("line 12", or "line 3 (in parts.af)"), for warnings.
+    at: String,
 }
 
 #[derive(Drop)]
@@ -119,6 +124,12 @@ pub struct Node {
     lease: Ease,
     /// `align=num`: digits share one width so counters don't jitter.
     tabular: bool,
+    /// A `poly`'s outline, relative to its x, y, built once at parse time,
+    /// and its box as width, height and center (for a linear gradient).
+    shape: Path,
+    span: (f32, f32, f32, f32),
+    /// Where it was written, for warnings.
+    at: String,
     children: Vec<usize>,
 }
 
@@ -181,6 +192,8 @@ pub struct Scene {
     pub audio: Vec<Audio>,
     pub sfx: Vec<Sfx>,
     pub clips: Vec<Clip>,
+    /// The line being parsed, as warnings name it.
+    here: String,
 }
 
 impl Scene {
@@ -328,9 +341,10 @@ pub fn parse(src: &str, dir: &str) -> Result<Scene, String> {
         audio: Vec::new(),
         sfx: Vec::new(),
         clips: Vec::new(),
+        here: String::new(),
     };
     let mut open: Vec<usize> = Vec::new();
-    lines(&mut s, &mut open, src, dir, 0)?;
+    lines(&mut s, &mut open, src, dir, 0, "")?;
     let mut i = 0;
     while i < s.nodes.len() {
         if s.nodes[i].base[TO] >= 1.0e9 {
@@ -347,7 +361,7 @@ pub fn parse(src: &str, dir: &str) -> Result<Scene, String> {
     Ok(s)
 }
 
-fn lines(s: &mut Scene, open: &mut Vec<usize>, src: &str, dir: &str, depth: u32) -> Result<(), String> {
+fn lines(s: &mut Scene, open: &mut Vec<usize>, src: &str, dir: &str, depth: u32, file: &str) -> Result<(), String> {
     let mut n = 0;
     for raw in src.lines() {
         n += 1;
@@ -398,11 +412,12 @@ fn lines(s: &mut Scene, open: &mut Vec<usize>, src: &str, dir: &str, depth: u32)
                 Some(i) => String::from(&p[..i]),
                 None => String::new(),
             };
-            if let Err(e) = lines(s, open, &shifted, &subdir, depth + 1) {
+            if let Err(e) = lines(s, open, &shifted, &subdir, depth + 1, &p) {
                 return Err(format!("{} (in {})", e, p));
             }
             continue;
         }
+        s.here = if file == "" { format!("line {}", n) } else { format!("line {} (in {})", n, file) };
         if let Err(e) = line(s, open, raw, dir) {
             return Err(format!("line {}: {}", n, e));
         }
@@ -633,6 +648,9 @@ fn element(s: &mut Scene, open: &mut Vec<usize>, t: &Vec<String>, kind: usize, i
         grad: None,
         lease: SNAP,
         tabular: false,
+        shape: Path::new(),
+        span: (0.0, 0.0, 0.0, 0.0),
+        at: s.here.clone(),
         children: Vec::new(),
     };
     if kind == GROUP {
@@ -654,6 +672,40 @@ fn element(s: &mut Scene, open: &mut Vec<usize>, t: &Vec<String>, kind: usize, i
             return Err(String::from("text needs a font: add `font main=path/to/font.ttf` above it"));
         }
         n.text = t[1].clone();
+        i = 2;
+    }
+    if kind == POLY {
+        let usage = "poly needs its corners: poly \"0,0 120,0 60,90\" (x,y pairs, relative to x= y=)";
+        if t.len() < 2 {
+            return Err(String::from(usage));
+        }
+        let spaced = t[1].replace(",", " ");
+        let parts: Vec<&str> = spaced.split(" ").collect();
+        let mut pts: Vec<f32> = Vec::new();
+        let mut k = 0;
+        while k < parts.len() {
+            if parts[k] != "" {
+                pts.push(narrow(num(parts[k], "a poly corner")?));
+            }
+            k += 1;
+        }
+        if pts.len() < 6 || pts.len() % 2 != 0 {
+            return Err(String::from(usage));
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (pts[0], pts[1], pts[0], pts[1]);
+        n.shape.add(Seg::Move(pts[0], pts[1]));
+        let mut k = 2;
+        while k + 1 < pts.len() {
+            let (px, py) = (pts[k], pts[k + 1]);
+            n.shape.add(Seg::Line(px, py));
+            if px < x0 { x0 = px; }
+            if px > x1 { x1 = px; }
+            if py < y0 { y0 = py; }
+            if py > y1 { y1 = py; }
+            k += 2;
+        }
+        n.shape.add(Seg::Close);
+        n.span = (x1 - x0, y1 - y0, (x0 + x1) / 2.0, (y0 + y1) / 2.0);
         i = 2;
     }
     while i < t.len() {
@@ -727,7 +779,7 @@ fn track(s: &mut Scene, t: &Vec<String>, p: usize, indent: usize) -> Result<(), 
     if last == 0 || indent <= s.nodes[last - 1].indent {
         return Err(format!("indent the `{}` keyframes under an element", t[0]));
     }
-    let mut tr = Track { keys: Vec::new(), ease: ease::LINEAR, dt: None };
+    let mut tr = Track { keys: Vec::new(), ease: ease::LINEAR, dt: None, at: s.here.clone() };
     let mut i = 1;
     while i < t.len() {
         let a = t[i].as_str();
@@ -794,6 +846,13 @@ impl Node {
     }
     fn f(&self, p: usize, w: When) -> f32 {
         narrow(self.val(p, w))
+    }
+    /// Whether property `p` has a track.
+    fn moves(&self, p: usize) -> bool {
+        match &self.tracks[p] {
+            Some(tr) => tr.keys.len() > 0,
+            None => false,
+        }
     }
 }
 
@@ -879,6 +938,9 @@ fn node(s: &Scene, c: &mut Canvas, i: usize, w: When) {
             let (gw, gh) = (if absf(fx) > lw { absf(fx) } else { lw }, if absf(fy) > lw { absf(fy) } else { lw });
             c.fill(&Path::line(0.0, 0.0, fx * d, fy * d, lw), paint_at(n, w, gw, gh, fx / 2.0, fy / 2.0));
         }
+    } else if n.kind == POLY {
+        let (bw, bh, ox, oy) = n.span;
+        c.fill(&n.shape, paint_at(n, w, bw, bh, ox, oy));
     } else if n.kind == TEXT {
         mask = text(s, c, n, w, reveal);
     } else if n.kind == BURST {
@@ -944,8 +1006,13 @@ fn text(s: &Scene, c: &mut Canvas, n: &Node, w: When, reveal: f32) -> Path {
     let size = n.f(SIZE, w);
     let shown = if n.text.contains("{}") {
         let v = n.val(VALUE, w);
-        let r = num::int(v);
-        n.text.replace("{}", &format!("{}", r))
+        let places = num::cell(n.val(DECIMALS, w), 6);
+        if places == 0 {
+            let r = num::int(v);
+            n.text.replace("{}", &format!("{}", r))
+        } else {
+            n.text.replace("{}", &num::fixed(v, places))
+        }
     } else {
         n.text.clone()
     };
@@ -1083,5 +1150,173 @@ fn rays(c: &mut Canvas, n: &Node, w: When) {
             c.opacity = saved;
         }
         i += 1;
+    }
+}
+
+/// Mistakes `check` can be sure of without rendering, each naming its line:
+/// elements never shown, keyframes after the end, characters the font lacks,
+/// text wider than the frame, and sounds or footage that start or run past
+/// the end. Anything that depends on animation is left to `sheet`.
+pub fn warnings(s: &Scene) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < s.roots.len() {
+        warn(s, s.roots[i], false, true, &mut out);
+        i += 1;
+    }
+    let end = num::show(s.duration);
+    let mut k = 0;
+    while k < s.sfx.len() {
+        if s.sfx[k].at >= s.duration {
+            out.push(format!("sfx {} at {} s starts after the video ends ({} s)", SOUNDS[s.sfx[k].kind], num::show(s.sfx[k].at), end));
+        }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < s.audio.len() {
+        if s.audio[k].at >= s.duration {
+            out.push(format!("audio {} at {} s starts after the video ends ({} s)", s.audio[k].path, num::show(s.audio[k].at), end));
+        }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < s.clips.len() {
+        let c = &s.clips[k];
+        if c.at >= s.duration {
+            out.push(format!("clip {} at {} s starts after the video ends ({} s)", c.path, num::show(c.at), end));
+        } else if let Some(e) = c.end() {
+            if e > s.duration + 0.0005 {
+                out.push(format!("clip {} runs to {} s, past the video's end ({} s): the rest is cut", c.path, num::show(e), end));
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
+/// `warnings` for one element and its children. Inside a `repeat`, copies
+/// start later (or earlier), so times there are not checked against the end.
+fn warn(s: &Scene, i: usize, in_repeat: bool, top: bool, out: &mut Vec<String>) {
+    let n = &s.nodes[i];
+    if !n.moves(FROM) && !n.moves(TO) && n.base[FROM] >= n.base[TO] {
+        out.push(format!("{}: never shown: it starts at {} s and ends at {} s", n.at, num::show(n.base[FROM]), num::show(n.base[TO])));
+    }
+    if !in_repeat {
+        let mut p = 0;
+        while p < COUNT {
+            match &n.tracks[p] {
+                Some(tr) => {
+                    let last = tr.keys[tr.keys.len() - 2];
+                    if last > s.duration {
+                        out.push(format!(
+                            "{}: its last `{}` keyframe is at {} s, after the video ends ({} s)",
+                            tr.at,
+                            PROPS[p],
+                            num::show(last),
+                            num::show(s.duration)
+                        ));
+                    }
+                }
+                None => {}
+            }
+            p += 1;
+        }
+    }
+    if n.kind == TEXT {
+        let font = &s.fonts[n.font];
+        let mut chars = n.text.replace("{}", "");
+        if n.text.contains("{}") {
+            chars.push_str("0123456789");
+            // A '.' if `decimals` is ever 1 or more; a '-' if `value` is ever set below 0
+            // (a track replaces the base value, so then only its keys count).
+            let (mut dot, mut negative) = (n.base[DECIMALS] >= 1.0, n.base[VALUE] < 0.0);
+            match &n.tracks[DECIMALS] {
+                Some(tr) => {
+                    dot = false;
+                    let mut k = 1;
+                    while k < tr.keys.len() {
+                        if tr.keys[k] >= 1.0 {
+                            dot = true;
+                        }
+                        k += 2;
+                    }
+                }
+                None => {}
+            }
+            match &n.tracks[VALUE] {
+                Some(tr) => {
+                    negative = false;
+                    let mut k = 1;
+                    while k < tr.keys.len() {
+                        if tr.keys[k] < 0.0 {
+                            negative = true;
+                        }
+                        k += 2;
+                    }
+                }
+                None => {}
+            }
+            if dot {
+                chars.push('.');
+            }
+            if negative {
+                chars.push('-');
+            }
+        }
+        // Up to 8 missing characters, each once, space separated.
+        let (mut list, mut missing) = (String::new(), 0);
+        for ch in chars.chars() {
+            if (ch as u32) >= 32 && missing < 8 && font.glyph(ch) == 0 {
+                let mut seen = false;
+                for m in list.chars() {
+                    if m == ch {
+                        seen = true;
+                    }
+                }
+                if !seen {
+                    if missing > 0 {
+                        list.push(' ');
+                    }
+                    list.push(ch);
+                    missing += 1;
+                }
+            }
+        }
+        if missing > 0 {
+            out.push(format!("{}: the font has no glyph for {} (drawn as boxes); use another font or other characters", n.at, list));
+        }
+        // Text wider than the frame, when nothing about its size or place moves.
+        if top && !n.text.contains("{}") && !n.moves(X) && !n.moves(SIZE) && !n.moves(SCALE) && !n.moves(TRACKING) && !n.moves(ALIGN) && !n.moves(ROTATE) && n.base[ROTATE] == 0.0
+            && (n.moves(REVEAL) || n.base[REVEAL] >= 0.999)
+        {
+            let (size, sc) = (narrow(n.base[SIZE]), narrow(n.base[SCALE]));
+            let parts: Vec<&str> = n.text.split("\n").collect();
+            let mut widest = 0.0f32;
+            let mut k = 0;
+            while k < parts.len() {
+                let (_, _, width) = font.layout(parts[k], size, narrow(n.base[TRACKING]), n.tabular);
+                if width > widest {
+                    widest = width;
+                }
+                k += 1;
+            }
+            let left = narrow(n.base[X]) - widest * narrow(n.base[ALIGN]) * sc;
+            let right = left + widest * sc;
+            if left < -0.5 || right > fl(s.width) + 0.5 {
+                out.push(format!(
+                    "{}: the text runs off the frame: it spans x {} to {} on a video {} px wide",
+                    n.at,
+                    num::show(wide(left)),
+                    num::show(wide(right)),
+                    s.width
+                ));
+            }
+        }
+    }
+    let inside = in_repeat || n.kind == REPEAT;
+    let mut k = 0;
+    while k < n.children.len() {
+        warn(s, n.children[k], inside, false, out);
+        k += 1;
     }
 }

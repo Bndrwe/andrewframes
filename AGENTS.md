@@ -5,13 +5,14 @@ This file is for agents. It is the whole scene format. If something here and `af
 ## The loop
 
 ```sh
-af check scene.af                 # {"ok":true,...} or {"ok":false,"error":"line 12: ..."}
+af check scene.af                 # {"ok":true,...,"warnings":[...]} or {"ok":false,"error":"line 12: ..."}
 af still scene.af 3.5 frame.png   # look at one moment
 af sheet scene.af sheet.png 24    # look at the whole film at once
+af sheet scene.af beat.png 12 2 4 # or 12 frames from 2 s to 4 s, to look at one beat
 af render scene.af | sh -c "$(af ffmpeg scene.af out.mp4)"
 ```
 
-Write, `check`, look at a `sheet`, fix, repeat. `tools/test.sh` checks that af itself works. Each command is one call with no server, no browser and no state. Errors name the line.
+Write, `check`, look at a `sheet`, fix, repeat. `check` also lists `warnings`, each naming its line: an element that is never shown, a keyframe after the end, characters the font has no glyph for, text wider than the frame, and sounds or clips that start or run past the end. The scene still renders; read them anyway. `tools/test.sh` checks that af itself works. Each command is one call with no server, no browser and no state. Errors name the line.
 
 ## Shape of a file
 
@@ -53,6 +54,7 @@ circle x=960 y=700 r=13
 | `repeat` | its children `n` times on a grid | `n cols dx dy dt` |
 | `burst` | `n` particles thrown out from (x, y) at `from` | `n reach life r value` (seed) |
 | `rays` | `n` speed lines around (x, y), out at `from`, gone by `to` | `n inner outer len width value` (seed) |
+| `poly "0,0 120,0 60,90"` | a filled shape through these corners (x,y pairs relative to x, y): triangles, arrows, play buttons | `fill grad` (no `stroke`) |
 
 Every element takes `from=` and `to=` (visible window, seconds). Children of a group use absolute coordinates: the group's `x`/`y` are offsets, and it scales and rotates around `px py` (default: the video center).
 
@@ -70,7 +72,7 @@ Copy `k` sits at `(k % cols) * dx, (k / cols) * dy` from the first and runs its 
 
 Any of these can be set once (`size=120`) or animated (a track line):
 
-`x y x2 y2 w h r width size scale rotate opacity blur tracking radius sweep angle draw stagger rise ldur lstart reveal fill from to align stroke px py value n cols dx dy dt reach life inner outer len`
+`x y x2 y2 w h r width size scale rotate opacity blur tracking radius sweep angle draw stagger rise ldur lstart reveal fill from to align stroke px py value n cols dx dy dt reach life inner outer len decimals`
 
 Defaults: `w=h=100 r=50 width=4 size=100 scale=1 opacity=1 sweep=360 draw=1 reveal=1 fill=1 align=0.5 ldur=0.6 n=1 reach=300 life=0.8 inner=380 outer=700 len=900`, `to` is the video's end, `lstart` is `from`, everything else 0. `burst` defaults to `n=40 r=6`, `rays` to `n=72 r=6`, and a `group`'s `px py` to the video's center.
 
@@ -84,6 +86,7 @@ Defaults: `w=h=100 r=50 width=4 size=100 scale=1 opacity=1 sweep=360 draw=1 reve
 - `reveal` 0..1 wipes text or a rect in from the left.
 - `blur` in pixels. It costs a layer, so animate it rather than leaving it on.
 - `value` with `{}` in the text: `text "{} fps" value=0` and a track `value 0:0 2:120` counts up.
+- `decimals=N` (0 to 6) shows `value` with N decimals: `text "{}x" value=1.77 decimals=2` reads `1.77x`. Halves round up.
 
 ## Tracks
 
