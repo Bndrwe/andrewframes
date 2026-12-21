@@ -137,13 +137,11 @@ pub fn render(s: &Scene) -> Vec<i16> {
         if x.kind == 6 {
             // typing: ticks every `len` seconds from `at` to `to` (default: the end).
             let step = x.typing_step();
-            // Left out, `to` is the end; written, it is kept, so to= at or before at= stays silent.
-            let end = if x.to < 0.0 || x.to > s.duration { s.duration } else { x.to };
+            let count = num::cell(x.typing_count(s.duration), MAX_TYPING_TICKS as usize) as u32;
             let start = x.typing_start();
             let mut i = 0u32;
-            while i < MAX_TYPING_TICKS {
+            while i < count {
                 let t = start + fd(i as usize) * step;
-                if t >= end { break; }
                 let jitter = noise(i as usize, salt) * 0.01;
                 let tick = Sfx { kind: 2, at: 0.0, gain: x.gain * (0.7 + 0.2 * noise(i as usize, salt ^ 1)), f: 0.0, len: 0.0, to: 0.0 };
                 voice(&mut out, &tick, t + jitter, hash(salt ^ i));
