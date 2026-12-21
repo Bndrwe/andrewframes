@@ -50,8 +50,8 @@ done
 F=$root/assets/fonts/InterDisplay-Bold.ttf
 printf 'circle x=10 y=10 r=4\n' > "$t/sub.af"
 mkdir -p "$t/my parts" && cp "$t/sub.af" "$t/my parts/sub.af"
-printf 'video 64x64 fps=1 duration=1\ninclude sub.af # a comment\ninclude "my parts/sub.af"\n' > "$t/inc.af"
-has "include with comment and quotes" "'$af' check '$t/inc.af'" '"elements":2'
+printf 'video 64x64 fps=1 duration=1\ninclude sub.af # a comment\ninclude "my parts/sub.af"\ninclude my parts/sub.af\n' > "$t/inc.af"
+has "include: comment, quoted, unquoted with a space" "'$af' check '$t/inc.af'" '"elements":3'
 printf 'video 640x360 fps=30 duration=1\nfont b=%s\ntext "{}" font=b align=right align=num value=42\n' "$F" > "$t/num.af"
 has "align=num" "'$af' check '$t/num.af'" '"ok":true'
 printf 'video 640x360 fps=30 duration=1\nfont b=%s\ntext "one\\ntwo" font=b size=60 x=320 y=180\n' "$F" > "$t/lines.af"
@@ -70,6 +70,36 @@ case $out in
   *'"ok":false'*) ok "json escapes control chars" ;;
   *) no "json escapes control chars: $out" ;;
 esac
+
+# Output checks: read pixels of the first rendered frame and samples of the sound.
+frame() { # scene: writes its first frame to $t/f.raw and sets W and bpp
+  W=$(sed -n '1s/^video \([0-9]*\)x.*/\1/p' "$1")
+  H=$(sed -n '1s/^video [0-9]*x\([0-9]*\).*/\1/p' "$1")
+  case $("$af" info "$1") in *'"pix_fmt":"gray"'*) bpp=1 ;; *'"pix_fmt":"rgba"'*) bpp=4 ;; *) bpp=3 ;; esac
+  "$af" render "$1" --to 1 2>/dev/null | head -c $((W * H * bpp)) > "$t/f.raw"
+}
+pix() { od -An -v -tu1 -j $((($2 * W + $1) * bpp)) -N "$bpp" "$t/f.raw" | tr -s ' ' ' '; }
+rows() { # first..last row with any bright pixel, in the gray frame $t/f.raw
+  od -An -v -tu1 -w"$W" "$t/f.raw" | awk '{ for (i = 1; i <= NF; i++) if ($i > 128) { print NR - 1; next } }' | tr '\n' ' '
+}
+printf 'video 64x64 fps=1 duration=1 gray\nfont b=%s\ntext "one\\ntwo" font=b size=20 x=32 y=32\n' "$F" > "$t/two.af"
+frame "$t/two.af"
+r=$(rows)
+first=$(echo $r | awk '{print $1}'); last=$(echo $r | awk '{print $NF}')
+gap=$(echo $r | awk '{ for (i = 1; i <= NF; i++) if ($i >= 30 && $i <= 34) n++; print n + 0 }')
+[ -n "$first" ] && [ "$first" -lt 26 ] && [ "$last" -gt 38 ] && [ "$gap" = 0 ] && ok "two lines, one above the other, with a gap" || no "two lines, one above the other, with a gap (ink rows: $r)"
+printf 'video 64x64 fps=1 duration=1\nline x=8 y=32 x2=56 y2=32 width=10 grad=linear,#ff0000,#0000ff,90\n' > "$t/gline.af"
+frame "$t/gline.af"
+set -- $(pix 12 32); a="$1 $3"; set -- $(pix 52 32); b="$1 $3"
+set -- $a $b
+[ "$1" -gt "$2" ] && [ "$4" -gt "$3" ] && ok "line gradient runs end to end (left r,b=$1,$2 right r,b=$3,$4)" || no "line gradient runs end to end (left r,b=$1,$2 right r,b=$3,$4)"
+silent() { tail -c +45 "$1" | tr -d '\000' | wc -c | tr -d ' '; }
+printf 'video 64x64 fps=1 duration=1\nsfx typing at=0.2 to=0.6\n' > "$t/type1.af"
+printf 'video 64x64 fps=1 duration=1\nsfx typing at=0.6 to=0.2\n' > "$t/type2.af"
+"$af" sound "$t/type1.af" "$t/type1.wav" >/dev/null 2>&1
+"$af" sound "$t/type2.af" "$t/type2.wav" >/dev/null 2>&1
+[ "$(silent "$t/type1.wav")" -gt 0 ] && ok "typing ticks between at and to" || no "typing ticks between at and to"
+[ -f "$t/type2.wav" ] && [ "$(silent "$t/type2.wav")" = 0 ] && ok "typing with to before at is silent" || no "typing with to before at is silent"
 
 # Render a short scene to MP4.
 cat > "$t/short.af" <<AF

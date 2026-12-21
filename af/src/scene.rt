@@ -356,16 +356,33 @@ fn lines(s: &mut Scene, open: &mut Vec<usize>, src: &str, dir: &str, depth: u32)
             if depth > 8 {
                 return Err(format!("line {}: includes nest too deeply", n));
             }
-            // Tokenized like any line: a trailing # comment is dropped and a
-            // "quoted path" may hold spaces.
-            let t = match tokens(raw) {
-                Ok(t) => t,
-                Err(e) => return Err(format!("line {}: {}", n, e)),
+            // A "quoted path" is tokenized like any line. An unquoted path is the
+            // rest of the line as before, spaces included, up to a ` #` comment.
+            let rest = body[7..].trim();
+            let path = if rest.starts_with("\"") {
+                let t = match tokens(raw) {
+                    Ok(t) => t,
+                    Err(e) => return Err(format!("line {}: {}", n, e)),
+                };
+                if t.len() != 2 {
+                    return Err(format!("line {}: write include \"PATH\" with nothing after it but a # comment", n));
+                }
+                t[1].clone()
+            } else {
+                let cut = match rest.find(" #") {
+                    Some(i) => &rest[..i],
+                    None => rest,
+                };
+                let cut = match cut.find("\t#") {
+                    Some(i) => &cut[..i],
+                    None => cut,
+                };
+                String::from(cut.trim())
             };
-            if t.len() != 2 {
-                return Err(format!("line {}: write include PATH, quoted if it has spaces", n));
+            if path == "" {
+                return Err(format!("line {}: write include PATH", n));
             }
-            let p = path_in(dir, &t[1]);
+            let p = path_in(dir, &path);
             let sub = match std::fs::read_to_string(&p) {
                 Ok(t) => t,
                 Err(_) => return Err(format!("line {}: can't read `{}`", n, p)),
@@ -566,7 +583,8 @@ fn sfx(s: &mut Scene, t: &Vec<String>) -> Result<(), String> {
         Some(k) => k,
         None => return Err(usage),
     };
-    let mut x = Sfx { kind, at: 0.0, gain: 1.0, f: 0.0, len: 0.0, to: 0.0 };
+    // `to` below 0 means it was left out.
+    let mut x = Sfx { kind, at: 0.0, gain: 1.0, f: 0.0, len: 0.0, to: -1.0 };
     let mut i = 2;
     while i < t.len() {
         let (k, v) = match pair(&t[i]) {
