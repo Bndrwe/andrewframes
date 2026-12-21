@@ -1,0 +1,14 @@
+# A title card: letters rise in, a rule draws under them, a two-line subtitle fades up.
+video 1920x1080 fps=30 duration=4 gray
+font bold=../assets/fonts/InterDisplay-Bold.ttf
+font light=../assets/fonts/InterDisplay-Light.ttf
+sfx whoosh at=0.05 len=0.5 gain=0.5
+sfx hit at=0.55 gain=0.6
+
+text "Ship it." font=bold size=200 x=960 y=470 stagger=0.04 rise=60
+  opacity 3.3:1 3.8:0
+line x=760 y=610 x2=1160 y2=610 width=6 from=0.5
+  draw 0.5:0 1.1:1 snap
+  opacity 3.3:1 3.8:0
+text "Two lines of subtitle,\neach centered on its own" font=light size=52 x=960 y=760 fill=0.7 from=0.9
+  opacity 0.9:0 1.4:1 3.3:1 3.8:0

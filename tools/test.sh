@@ -4,16 +4,21 @@
 # Prints one line per check and exits non-zero if any fails.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
-af=${1:-$root/build/af}
+af=${1:-}
+if [ -z "$af" ]; then
+  af=$root/build/af
+  [ -x "$af" ] || af=$root/build/af-o3
+fi
 case $af in /*) ;; *) af=$(pwd)/$af ;; esac
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 fails=0
 ok() { echo "ok   $1"; }
 no() { echo "FAIL $1"; fails=$((fails + 1)); }
-has() { # name, command, text the output must contain
-  out=$(eval "$2" 2>&1)
-  case $out in *"$3"*) ok "$1" ;; *) no "$1: $out" ;; esac
+has() { # name, expected text, command and its arguments
+  label=$1; expected=$2; shift 2
+  out=$("$@" 2>&1)
+  case $out in *"$expected"*) ok "$label" ;; *) no "$label: $out" ;; esac
 }
 size() { # name, file, minimum bytes
   if [ -f "$2" ] && [ "$(wc -c < "$2")" -ge "$3" ]; then ok "$1"; else no "$1: $2 missing or small"; fi
@@ -22,20 +27,166 @@ probe() { ffprobe -v error -show_entries "$2" -of csv=p=0 "$1" 2>/dev/null | tr 
 
 # Motion graphics: the launch film.
 L=$root/launch/launch.af
-has "check launch" "'$af' check '$L'" '"ok":true'
-has "info launch" "'$af' info '$L'" '"frames":'
-has "still" "'$af' still '$L' 3 '$t/still.png'" '"ok":true'
+has "check launch" '"ok":true' "$af" check "$L"
+has "info launch" '"frames":' "$af" info "$L"
+has "still" '"ok":true' "$af" still "$L" 3 "$t/still.png"
 size "still png" "$t/still.png" 2000
-has "sheet" "'$af' sheet '$L' '$t/sheet.png' 12" '"ok":true'
+has "sheet" '"ok":true' "$af" sheet "$L" "$t/sheet.png" 12
 size "sheet png" "$t/sheet.png" 5000
-has "sound" "'$af' sound '$L' '$t/s.wav'" '"ok":true'
+has "sound" '"ok":true' "$af" sound "$L" "$t/s.wav"
 size "sound wav" "$t/s.wav" 100000
 
 # Errors name the line.
 printf 'video 640x360 fps=30 duration=1\ncircle x=10 r=oops\n' > "$t/bad.af"
-has "error names line" "'$af' check '$t/bad.af'" 'line 2'
+has "error names line" 'line 2' "$af" check "$t/bad.af"
 printf 'video 640x360 fps=30 duration=1\nclip a.mp4 speed=900\n' > "$t/bad2.af"
-has "clip speed checked" "'$af' check '$t/bad2.af'" 'line 2'
+has "clip speed checked" 'line 2' "$af" check "$t/bad2.af"
+
+# Every example parses (check does not open clips).
+for ex in "$root"/examples/*.af; do
+  has "check examples/${ex##*/}" '"ok":true' "$af" check "$ex"
+done
+
+# A filename is one argument even if it contains shell punctuation.
+odd="$t/it's a scene; (draft).af"
+printf 'video 64x64 fps=1 duration=1\n' > "$odd"
+has "quoted scene path" '"ok":true' "$af" check "$odd"
+
+# Scene format details.
+F=$root/assets/fonts/InterDisplay-Bold.ttf
+printf 'circle x=10 y=10 r=4\n' > "$t/sub.af"
+mkdir -p "$t/my parts" && cp "$t/sub.af" "$t/my parts/sub.af"
+printf 'video 64x64 fps=1 duration=1\ninclude sub.af # a comment\ninclude "my parts/sub.af"\ninclude my parts/sub.af\n' > "$t/inc.af"
+has "include: comment, quoted, unquoted with a space" '"elements":3' "$af" check "$t/inc.af"
+printf 'video 640x360 fps=30 duration=1\nfont b=%s\ntext "{}" font=b align=right align=num value=42\n' "$F" > "$t/num.af"
+has "align=num" '"ok":true' "$af" check "$t/num.af"
+printf 'video 640x360 fps=30 duration=1\nfont b=%s\ntext "one\\ntwo" font=b size=60 x=320 y=180\n' "$F" > "$t/lines.af"
+has "multi-line text" '"ok":true' "$af" still "$t/lines.af" 0.5 "$t/lines.png"
+printf 'video 64x64 fps=29.97 duration=1\n' > "$t/fps.af"
+has "fps must be whole" 'whole number' "$af" check "$t/fps.af"
+# A group before the video header still rotates around the video center.
+printf 'group rotate=180\n  circle x=16 y=32 r=6\n' > "$t/group"
+printf 'video 64x64 fps=1 duration=1 gray\n' > "$t/header"
+cat "$t/group" "$t/header" > "$t/late.af"
+cat "$t/header" "$t/group" > "$t/early.af"
+"$af" render "$t/early.af" > "$t/early.raw" 2>/dev/null &&
+  "$af" render "$t/late.af" > "$t/late.raw" 2>/dev/null &&
+  [ "$(wc -c < "$t/late.raw")" -eq 4096 ] &&
+  [ "$(od -An -tu1 -j 2096 -N 1 "$t/late.raw")" -gt 160 ] &&
+  cmp -s "$t/early.raw" "$t/late.raw" && ok "group pivot before video" || no "group pivot before video"
+
+# A still at frame 2 must use the grain and dither seed of that frame.
+printf 'video 64x64 fps=4 duration=1 grain=0.08 bg=#808080\n' > "$t/seed.af"
+"$af" render "$t/seed.af" --from 0.5 --to 0.75 > "$t/seed.raw" 2>/dev/null &&
+  "$af" still "$t/seed.af" 0.5 "$t/seed.png" >/dev/null &&
+  ffmpeg -v error -i "$t/seed.png" -pix_fmt rgb24 -f rawvideo - > "$t/still.raw" &&
+  [ "$(wc -c < "$t/seed.raw")" -eq 12288 ] &&
+  cmp -s "$t/seed.raw" "$t/still.raw" && ok "still matches frame 2" || no "still differs from frame 2"
+printf 'video 64x64 fps=1 duration=1\r\ncircle x=10 r=4\r\n' > "$t/crlf.af"
+has "CRLF scene" '"ok":true' "$af" check "$t/crlf.af"
+printf 'video 64x64 fps=1 duration=1\ncircle "a\tb"\n' > "$t/tab.af"
+tab=$(printf '\t')
+out=$("$af" check "$t/tab.af" 2>&1)
+case $out in
+  *"$tab"*) no "json escapes control chars: $out" ;;
+  *'"ok":false'*) ok "json escapes control chars" ;;
+  *) no "json escapes control chars: $out" ;;
+esac
+
+# Output checks: read pixels of the first rendered frame and samples of the sound.
+frame() { # scene: writes its first frame to $t/f.raw and sets W and bpp
+  W=$(sed -n '1s/^video \([0-9]*\)x.*/\1/p' "$1")
+  H=$(sed -n '1s/^video [0-9]*x\([0-9]*\).*/\1/p' "$1")
+  case $("$af" info "$1") in *'"pix_fmt":"gray"'*) bpp=1 ;; *'"pix_fmt":"rgba"'*) bpp=4 ;; *) bpp=3 ;; esac
+  "$af" render "$1" --to 1 2>/dev/null | head -c $((W * H * bpp)) > "$t/f.raw"
+}
+pix() { od -An -v -tu1 -j $((($2 * W + $1) * bpp)) -N "$bpp" "$t/f.raw" | tr -s ' ' ' '; }
+rows() { # first..last row with any bright pixel, in the gray frame $t/f.raw
+  od -An -v -tu1 -w"$W" "$t/f.raw" | awk '{ for (i = 1; i <= NF; i++) if ($i > 128) { print NR - 1; next } }' | tr '\n' ' '
+}
+printf 'video 64x64 fps=1 duration=1 gray\nfont b=%s\ntext "one\\ntwo" font=b size=20 x=32 y=32\n' "$F" > "$t/two.af"
+frame "$t/two.af"
+r=$(rows)
+first=$(echo $r | awk '{print $1}'); last=$(echo $r | awk '{print $NF}')
+gap=$(echo $r | awk '{ for (i = 1; i <= NF; i++) if ($i >= 30 && $i <= 34) n++; print n + 0 }')
+[ -n "$first" ] && [ "$first" -lt 26 ] && [ "$last" -gt 38 ] && [ "$gap" = 0 ] && ok "two lines, one above the other, with a gap" || no "two lines, one above the other, with a gap (ink rows: $r)"
+printf 'video 64x64 fps=1 duration=1\nline x=8 y=32 x2=56 y2=32 width=10 grad=linear,#ff0000,#0000ff,90\n' > "$t/gline.af"
+frame "$t/gline.af"
+set -- $(pix 12 32); a="$1 $3"; set -- $(pix 52 32); b="$1 $3"
+set -- $a $b
+[ "$1" -gt "$2" ] && [ "$4" -gt "$3" ] && ok "line gradient runs end to end (left r,b=$1,$2 right r,b=$3,$4)" || no "line gradient runs end to end (left r,b=$1,$2 right r,b=$3,$4)"
+# The H on either side of a right-aligned counter must stay put as the digits change.
+edges() {
+  od -An -v -tu1 -w1 "$t/f.raw" | awk -v w="$W" '
+    BEGIN { lo=w; hi=-1 }
+    $1>128 { x=(NR-1)%w; if(x<lo)lo=x; if(x>hi)hi=x }
+    END { print lo,hi }'
+}
+for value in 111 888; do
+  printf 'video 240x64 fps=1 duration=1 gray\nfont b=%s\ntext "H{}H" font=b size=34 x=174 y=32 align=right align=num value=%s\n' "$F" "$value" > "$t/digits.af"
+  frame "$t/digits.af"
+  edges > "$t/$value.edges"
+done
+read -r lo hi < "$t/111.edges"
+[ "$lo" -lt 100 ] && [ "$hi" -gt 163 ] && [ "$hi" -le 174 ] && cmp -s "$t/111.edges" "$t/888.edges" &&
+  ok "align=num keeps both ends in place" || no "align=num moved the text or lost right alignment"
+
+# Both ends of a horizontal gradient must fall within the text, for either anchor.
+for align in left right; do
+  printf 'video 320x64 fps=1 duration=1\nfont b=%s\ntext "HHHH" font=b size=40 x=160 y=32 align=%s grad=linear,#ff0000,#0000ff,90\n' "$F" "$align" > "$t/gtext.af"
+  frame "$t/gtext.af"
+  od -An -v -tu1 -w"$bpp" "$t/f.raw" | awk -v w="$W" -v align="$align" '
+    BEGIN { lo=w; hi=-1 }
+    $1+$3>140 {
+      x=(NR-1)%w
+      if(x<lo) {lo=x; left=$1-$3}
+      if(x>hi) {hi=x; right=$3-$1}
+    }
+    END { exit !(hi>lo && left>60 && right>60 && (align=="left" ? lo>=160 : hi<160)) }' &&
+    ok "gradient on $align text" || no "gradient on $align text"
+done
+
+silent() { tail -c +45 "$1" | tr -d '\000' | wc -c | tr -d ' '; }
+sound_check() { # name, sfx options, "ticks" or "silent", optional sound kind
+  printf 'video 64x64 fps=1 duration=1\nsfx %s %s\n' "${4:-typing}" "$2" > "$t/type.af"
+  rm -f "$t/type.wav"; "$af" sound "$t/type.af" "$t/type.wav" >/dev/null 2>&1
+  if [ ! -f "$t/type.wav" ]; then no "$1: no wav"; return; fi
+  n=$(silent "$t/type.wav")
+  if [ "$3" = ticks ]; then [ "$n" -gt 0 ] && ok "$1" || no "$1"; else [ "$n" = 0 ] && ok "$1" || no "$1 ($n nonzero bytes)"; fi
+}
+sound_check "typing ticks between at and to" "at=0.2 to=0.6" ticks
+sound_check "typing without to ticks to the end" "at=0.6" ticks
+sound_check "typing with to before at is silent" "at=0.6 to=0.2" silent
+sound_check "typing with to equal to at is silent" "at=0.6 to=0.6" silent
+sound_check "typing with a negative to is silent" "at=0.6 to=-1" silent
+sound_check "typing skips ticks before the film" "at=-6000" ticks
+sound_check "typing keeps the phase of a negative start" "at=-0.25 len=0.5 to=0.2" silent
+sound_check "bed without to can start before the film" "at=-2" ticks bed
+sound_check "bed ending before the film is silent" "at=-2 to=-1" silent bed
+printf 'sfx typing\nvideo 64x64 fps=1 duration=6000\n' > "$t/limit.af"
+has "typing limit with a late header" 'typing exceeds 100000 ticks' "$af" check "$t/limit.af"
+printf 'video 64x64 fps=1 duration=1\nsfx typing len=0.000005\n' > "$t/limit.af"
+has "typing limit on a short film" 'typing exceeds 100000 ticks' "$af" check "$t/limit.af"
+printf 'video 64x64 fps=1 duration=13000\nsfx typing len=0.125 to=12500\n' > "$t/limit.af"
+has "exactly 100000 ticks allowed" '"ok":true' "$af" check "$t/limit.af"
+printf 'video 64x64 fps=1 duration=7\nsfx typing len=0.00007\n' > "$t/limit.af"
+has "exactly 100000 decimal ticks allowed" '"ok":true' "$af" check "$t/limit.af"
+printf 'video 64x64 fps=1 duration=7.00007\nsfx typing len=0.00007\n' > "$t/limit.af"
+has "one extra decimal tick rejected" 'typing exceeds 100000 ticks' "$af" check "$t/limit.af"
+printf 'video 64x64 fps=1 duration=9\nsfx typing at=8 to=8.05 len=0.0000005\n' > "$t/limit.af"
+has "100000 decimal ticks from a nonzero start" '"ok":true' "$af" check "$t/limit.af"
+printf 'video 64x64 fps=1 duration=9\nsfx typing at=8 to=8.0500005 len=0.0000005\n' > "$t/limit.af"
+has "extra tick after a nonzero start" 'typing exceeds 100000 ticks' "$af" check "$t/limit.af"
+for end in 8.04 8.05; do
+  printf 'video 64x64 fps=1 duration=9\nsfx typing at=8 to=%s len=0.05\n' "$end" > "$t/type.af"
+  "$af" sound "$t/type.af" "$t/end-$end.wav" >/dev/null
+done
+[ -s "$t/end-8.04.wav" ] && cmp -s "$t/end-8.04.wav" "$t/end-8.05.wav" && ok "typing excludes its decimal endpoint" || no "extra tick at decimal endpoint"
+for start in 0 -0.07; do
+  printf 'video 64x64 fps=1 duration=1\nsfx typing at=%s len=0.01\n' "$start" > "$t/type.af"
+  "$af" sound "$t/type.af" "$t/start-$start.wav" >/dev/null
+done
+cmp -s "$t/start-0.wav" "$t/start--0.07.wav" && ok "decimal pre-roll keeps phase" || no "decimal pre-roll shifts ticks"
 
 # Render a short scene to MP4.
 cat > "$t/short.af" <<AF
@@ -46,18 +197,18 @@ text "Hi." font=bold size=120 x=320 y=180
   opacity 0:0 0.3:1 snap
 AF
 (cd "$t" && "$af" render short.af | sh -c "$("$af" ffmpeg short.af short.mp4)") 2>/dev/null
-has "render mp4" "probe '$t/short.mp4' format=duration" '1.0'
+has "render mp4" '1.0' probe "$t/short.mp4" format=duration
 
 # Editing: two clips with sound, crossfade, speed ramp, overlays.
 if command -v ffmpeg >/dev/null; then
   ffmpeg -v error -y -f lavfi -i testsrc2=s=1280x720:r=30:d=8 -f lavfi -i sine=f=440:d=8 -shortest -c:v libx264 -c:a aac "$t/a.mp4"
   ffmpeg -v error -y -f lavfi -i color=c=white:s=1280x720:r=30:d=10 -f lavfi -i sine=f=660:d=10 -shortest -c:v libx264 -c:a aac "$t/b.mp4"
   sed "s#\.\./assets#$root/assets#" "$root/examples/edit.af" > "$t/edit.af"
-  has "check edit" "'$af' check '$t/edit.af'" '"clips":2'
-  has "info edit" "'$af' info '$t/edit.af'" '"pix_fmt":"rgba"'
+  has "check edit" '"clips":2' "$af" check "$t/edit.af"
+  has "info edit" '"pix_fmt":"rgba"' "$af" info "$t/edit.af"
   (cd "$t" && "$af" render edit.af | sh -c "$("$af" ffmpeg edit.af edit.mp4)") 2>/dev/null
-  has "edit streams" "probe '$t/edit.mp4' stream=codec_type" 'video audio'
-  has "edit length" "probe '$t/edit.mp4' format=duration" '6.0'
+  has "edit streams" 'video audio' probe "$t/edit.mp4" stream=codec_type
+  has "edit length" '6.0' probe "$t/edit.mp4" format=duration
   # Pixel checks: footage under the graphics, the overlay on top, the second clip after the cut.
   px() { ffmpeg -v error -ss "$1" -i "$t/edit.mp4" -frames:v 1 -vf "crop=1:1:$2:$3,format=gray" -f rawvideo - | od -An -tu1 | tr -d ' '; }
   v=$(px 1 1800 100); [ "${v:-0}" -gt 100 ] && ok "footage shows ($v)" || no "footage shows ($v)"

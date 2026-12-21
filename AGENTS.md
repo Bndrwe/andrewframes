@@ -33,18 +33,18 @@ circle x=960 y=700 r=13
 
 | line | meaning |
 |---|---|
-| `video WxH fps=30 duration=S` | required, first. Options: `gray` (one channel, smaller pipe), `motionblur=N` (subframes per frame), `shutter=0.5`, `grain=0.03`, `vignette=0.25`, `bg=#000` |
+| `video WxH fps=30 duration=S` | required, first. `fps` is a whole number from 1 to 240. Options: `gray` (one channel, smaller pipe), `motionblur=N` (subframes per frame), `shutter=0.5`, `grain=0.03`, `vignette=0.25`, `bg=#000` |
 | `font NAME=path.ttf` | TrueType font. Paths are relative to the scene file. The first font is the default |
 | `audio path.wav at=S volume=1` | a sound file, mixed in by the command `af ffmpeg` prints |
 | `sfx KIND at=S gain=1 f= len= to=` | a sound af makes itself (see Sound) |
 | `clip path.mp4 at=S from= to= speed=1 volume=1 fade=0` | a piece of footage on the timeline (see Editing) |
-| `include path.af` | splices another file here, indented to where the `include` sits |
+| `include path.af` | splices another file here, indented to where the `include` sits. The path runs to the end of the line or to a ` #` comment; quoting it (`include "my parts/title.af"`) is optional |
 
 ## Elements
 
 | element | drawn as | main properties |
 |---|---|---|
-| `text "..."` | glyphs, centered on (x, y), y is the cap-height middle | `size tracking align font= reveal stagger rise` |
+| `text "..."` | glyphs, centered on (x, y), y is the cap-height middle. `\n` starts a new line | `size tracking align font= reveal stagger rise` |
 | `rect` | box centered on (x, y) | `w h radius stroke reveal` |
 | `circle` | disc at (x, y) | `r stroke` |
 | `ring` | arc band, 0 deg is up, clockwise | `r width angle sweep` |
@@ -72,11 +72,14 @@ Any of these can be set once (`size=120`) or animated (a track line):
 
 `x y x2 y2 w h r width size scale rotate opacity blur tracking radius sweep angle draw stagger rise ldur lstart reveal fill from to align stroke px py value n cols dx dy dt reach life inner outer len`
 
-Defaults: `w=h=100 r=50 width=4 size=100 scale=1 opacity=1 sweep=360 draw=1 reveal=1 fill=1 align=0.5 ldur=0.6`, everything else 0.
+Defaults: `w=h=100 r=50 width=4 size=100 scale=1 opacity=1 sweep=360 draw=1 reveal=1 fill=1 align=0.5 ldur=0.6 n=1 reach=300 life=0.8 inner=380 outer=700 len=900`, `to` is the video's end, `lstart` is `from`, everything else 0. `burst` defaults to `n=40 r=6`, `rays` to `n=72 r=6`, and a `group`'s `px py` to the video's center.
 
 - `fill` is a gray level 0..1, or `fill=#rrggbb` for color (drop `gray` from `video` then).
 - `grad=linear,#a,#b[,angle]` or `grad=radial,#a,#b,radius[,cx,cy]` paints a gradient.
-- `align=left|center|right|num` (num aligns digits so counters don't jitter).
+- `align=left|center|right` or a number 0..1 (0 left, 1 right).
+- `align=num` gives every digit the same width so counters don't jitter. It combines with the others: `align=right align=num` keeps a right-aligned counter steady.
+- Text with `\n` in it stacks lines 1.2 sizes apart, each aligned on its own, the block centered on `y`.
+- A linear `grad` spans the element's own box: a rect or circle, the text's lines, or the box around a line (set the angle along the line, e.g. `90` for a horizontal one, to run end to end). A radial `grad` is centered on the element's x, y plus its `cx, cy`.
 - `stroke=W` outlines a rect or circle instead of filling it.
 - `reveal` 0..1 wipes text or a rect in from the left.
 - `blur` in pixels. It costs a layer, so animate it rather than leaving it on.
@@ -110,7 +113,7 @@ On text, `stagger=0.03 rise=40` brings letters in one by one, each rising 40 px 
 | `pluck` | decaying tone and its octave | `f` (880), `len` (0.9) |
 | `whoosh` | swelling filtered noise; `f=-1` plays it backwards | `len` (0.6) |
 | `rise` | sweep up three octaves under growing noise | `f` (120), `len` (1.2) |
-| `typing` | ticks every `len` seconds from `at` to `to` | `len` (0.055), `to` |
+| `typing` | ticks every `len` seconds from `at` to `to` (defaults to the end). A `to` at or before `at` gives no ticks. Each effect supports up to 100,000 ticks within the film. | `len` (0.055), `to` |
 | `bed` | a low fifth from `at` to `to` (default: the end), fading in and out | `f` (55) |
 
 `gain` scales each. The mix is only turned down if it would clip.
@@ -132,7 +135,7 @@ text "Lower third" size=56 align=left x=110 y=930 from=0.6 to=5.5
 | `from`, `to` | the part of the source file to use, seconds into it | 0, the file's end |
 | `speed` | 0.5 to 100. `speed=2` plays twice as fast, its sound too | 1 |
 | `volume` | the clip's own sound. Use `volume=0` for a file with no audio track | 1 |
-| `fade` | fade in and out, seconds. Two clips that overlap by `fade` crossfade | 0 |
+| `fade` | fade in and out, seconds. Two clips that overlap by `fade` crossfade. The fade out needs `to=`: without it af doesn't know where the clip ends | 0 |
 
 - Later `clip` lines sit on top of earlier ones. Where no clip is on screen you see `bg`.
 - Footage is scaled to fill the frame and cropped to fit.
