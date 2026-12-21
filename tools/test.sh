@@ -264,9 +264,9 @@ has "poly needs 3 corners" 'line 2: poly needs' "$af" check "$t/badpoly.af"
 has "sheet range" '"from":1,"to":2' "$af" sheet "$L" "$t/range.png" 6 1 2
 has "sheet range checked" 'FROM < TO' "$af" sheet "$L" "$t/range.png" 6 2 1
 # One tile per sheet. Only the second half contains the white rectangle.
-printf 'video 64x64 fps=10 duration=2 gray bg=0\nrect x=32 y=32 w=56 h=56 fill=1 from=1\n' > "$t/beat.af"
+printf 'video 64x64 fps=10 duration=2 gray bg=#000\nrect x=32 y=32 w=56 h=56 fill=1 from=1\n' > "$t/beat.af"
 for start in 0 1; do
-  "$af" sheet "$t/beat.af" "$t/beat-$start.png" 1 "$start" "$((start + 1))" >/dev/null
+  "$af" sheet "$t/beat.af" "$t/beat-$start.png" 1 "$start" "$((start + 1))" || no "render beat $start"
 done
 beat_pixel() { ffmpeg -v error -i "$1" -vf 'crop=1:1:36:36,format=gray' -f rawvideo - | od -An -tu1 | tr -d ' '; }
 dark=$(beat_pixel "$t/beat-0.png")
