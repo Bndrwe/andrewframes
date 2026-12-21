@@ -239,6 +239,9 @@ if command -v pyftsubset >/dev/null 2>&1; then
   has "static counter needs only the displayed digit" '"warnings":[]' "$af" check "$t/one.af"
   printf 'video 640x360 fps=1 duration=1\nfont b=one.ttf\ntext "{}" font=b value=-2 decimals=2 size=40 x=320 y=180\n  value 0:1 1:1\n  decimals 0:0 1:0\n' > "$t/one.af"
   has "constant tracks need only the displayed digit" '"warnings":[]' "$af" check "$t/one.af"
+  pyftsubset "$F" --text=12 --output-file="$t/two.ttf"
+  printf 'video 640x360 fps=2 duration=1\nfont b=two.ttf\ntext "{}" font=b size=40 x=320 y=180\n  value 0:1 1:2\n' > "$t/two.af"
+  has "unused digits are only a possibility" 'may show boxes if it uses' "$af" check "$t/two.af"
 fi
 printf 'video 64x64 fps=1 duration=1\nfont b=%s\ntext "1234.00" font=b size=52 x=32 y=32\ntext "{}" font=b value=1234 decimals=2 size=52 x=32 y=32\n' "$F" > "$t/wide.af"
 has "warns: wide literal" 'line 3: the text runs off the frame' "$af" check "$t/wide.af"
@@ -267,6 +270,8 @@ has "decimals and poly" '"ok":true' "$af" still "$t/r2.af" 0.5 "$t/r2.png"
 printf 'video 64x64 fps=1 duration=1\npoly "0,0 10,0"\n' > "$t/badpoly.af"
 has "poly needs 3 corners" 'line 2: poly needs' "$af" check "$t/badpoly.af"
 has "sheet range" '"from":1,"to":2' "$af" sheet "$L" "$t/range.png" 6 1 2
+has "sheet keeps sub-millisecond times" '"from":0.0001,"to":0.0004' "$af" sheet "$L" "$t/range.png" 2 0.0001 0.0004
+has "sheet writes JSON numbers" '"from":0.5,"to":1.0e0' "$af" sheet "$L" "$t/range.png" 2 +.5 001.e0
 has "sheet range checked" 'FROM < TO' "$af" sheet "$L" "$t/range.png" 6 2 1
 # One tile per sheet. Only the second half contains the white rectangle.
 printf 'video 64x64 fps=10 duration=2 gray bg=#000\nrect x=32 y=32 w=56 h=56 fill=1 from=1\n' > "$t/beat.af"

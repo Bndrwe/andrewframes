@@ -275,6 +275,32 @@ fn shrink(src: &[u8], width: usize, ch: usize, k: usize, tw: usize, th: usize, t
     }
 }
 
+/// Retain the precision of a validated, nonnegative sheet endpoint.
+/// The CLI allows +01, .5 and 1.e2, while JSON requires 1, 0.5 and 1.0e2.
+fn sheet_seconds(raw: &str, value: f64) -> String {
+    if value == 0.0 {
+        return String::from("0");
+    }
+    let mut out = String::new();
+    let mut leading = true;
+    let mut point = false;
+    for ch in raw.chars() {
+        if leading && (ch == '+' || ch == '0') {
+            continue;
+        }
+        if (leading && ch == '.') || (point && (ch == 'e' || ch == 'E')) {
+            out.push('0');
+        }
+        leading = false;
+        point = ch == '.';
+        out.push(ch);
+    }
+    if point {
+        out.push('0');
+    }
+    out
+}
+
 /// N frames from across the video, shrunk onto one image.
 fn sheet(s: &Scene, args: &Vec<String>) -> Result<(), String> {
     let path = if args.len() > 3 { args[3].clone() } else { String::from("sheet.png") };
@@ -346,7 +372,7 @@ fn sheet(s: &Scene, args: &Vec<String>) -> Result<(), String> {
     }
     write(&path, &png::encode(sw, sh, ch, &img))?;
     if ranged {
-        say(&format!("{{\"ok\":true,\"file\":{},\"frames\":{},\"from\":{},\"to\":{}}}", json(&path), n, num::show(t0), num::show(t1)));
+        say(&format!("{{\"ok\":true,\"file\":{},\"frames\":{},\"from\":{},\"to\":{}}}", json(&path), n, sheet_seconds(&args[5], t0), sheet_seconds(&args[6], t1)));
     } else {
         say(&format!("{{\"ok\":true,\"file\":{},\"frames\":{}}}", json(&path), n));
     }

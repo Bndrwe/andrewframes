@@ -1390,7 +1390,10 @@ fn warn(s: &Scene, i: usize, in_repeat: bool, top: bool, out: &mut Vec<String>) 
                 }
             }
         }
-        if missing > 0 {
+        if missing > 0 && changing {
+            // Animated counters need not visit every possible digit.
+            out.push(format!("{}: the font lacks {}. This counter may show boxes if it uses those characters", n.at, list));
+        } else if missing > 0 {
             out.push(format!("{}: the font has no glyph for {} (drawn as boxes); use another font or other characters", n.at, list));
         }
         // Text wider than the frame, when nothing about its size or place moves.
