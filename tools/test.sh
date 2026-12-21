@@ -275,6 +275,8 @@ same() { # name, text with {} and options, the plain text it must equal
 }
 same "decimals=2 draws 1.77" "value=1.77 decimals=2" "1.77"
 same "decimals rounds a decimal tie up" "value=1.005 decimals=2" "1.01"
+same "full midpoint avoids double rounding" "value=1.765 decimals=2" "1.77"
+same "neighbor below the full midpoint" "value=1.764999999999999 decimals=2" "1.76"
 same "decimals just below a tie" "value=1.004999 decimals=2" "1.00"
 same "decimals rounds 0.45 up" "value=0.45 decimals=1" "0.5"
 same "decimals below 0.45" "value=0.44999999999999996 decimals=1" "0.4"
