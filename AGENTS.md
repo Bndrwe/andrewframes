@@ -97,6 +97,10 @@ Eases: `linear`, `in out inout` (quad), `incubic outcubic inoutcubic`, `inquart 
 
 GSAP names map like this: `power1` is quad, `power2` is cubic, `power3` is quart, `power4` is expo-ish, `back.out(1.7)` is `outback`.
 
+## Arabic and right to left
+
+Arabic text works as written: letters join (initial, medial, final, isolated, and lam-alef), the line reads right to left, and numbers and Latin words inside it stay left to right. Use a font that has the Arabic presentation forms, such as `assets/fonts/NotoNaskhArabic-Bold.ttf`; letters the font lacks a joined form for are drawn unjoined. Vowel marks (harakat) are drawn centered over their letter. `stagger` brings letters in from the right, in reading order. `reveal` still wipes from the left. See `examples/arabic.af`.
+
 ## Per-letter entrances
 
 On text, `stagger=0.03 rise=40` brings letters in one by one, each rising 40 px over `ldur` seconds, starting at `lstart` (default: `from`). `lease=EASE` sets their ease.

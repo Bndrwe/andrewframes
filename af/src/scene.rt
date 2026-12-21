@@ -1006,9 +1006,11 @@ fn text(s: &Scene, c: &mut Canvas, n: &Node, w: When, reveal: f32) -> Path {
     let mut ids: Vec<u32> = Vec::new();
     let mut gx: Vec<f32> = Vec::new();
     let mut gy: Vec<f32> = Vec::new();
+    let mut slot: Vec<usize> = Vec::new(); // reading order, for stagger
     let mut widest = 0.0f32;
     if !shown.contains("\n") {
-        let (lids, lxs, width) = font.layout(&shown, size, tracking, n.tabular);
+        let (lids, lxs, width, lslot) = font.layout(&shown, size, tracking, n.tabular);
+        slot = lslot;
         let x0 = -width * align;
         let mut xs = lxs;
         let mut i = 0;
@@ -1025,11 +1027,13 @@ fn text(s: &Scene, c: &mut Canvas, n: &Node, w: When, reveal: f32) -> Path {
         let top = -0.5 * pitch * fl(rows - 1);
         let mut row = 0;
         while row < rows {
-            let (lids, lxs, width) = font.layout(parts[row], size, tracking, n.tabular);
+            let (lids, lxs, width, lslot) = font.layout(parts[row], size, tracking, n.tabular);
+            let before = ids.len();
             let (x0, oy) = (-width * align, top + pitch * fl(row));
             let mut i = 0;
             while i < lids.len() {
                 ids.push(lids[i]);
+                slot.push(before + lslot[i]);
                 gx.push(x0 + lxs[i]);
                 gy.push(oy);
                 i += 1;
@@ -1054,7 +1058,7 @@ fn text(s: &Scene, c: &mut Canvas, n: &Node, w: When, reveal: f32) -> Path {
         let e = if whole {
             1.0
         } else if ldur > 0.0 {
-            narrow(n.lease.at((w.local() - start - fd(i) * stagger) / ldur))
+            narrow(n.lease.at((w.local() - start - fd(slot[i]) * stagger) / ldur))
         } else {
             1.0
         };

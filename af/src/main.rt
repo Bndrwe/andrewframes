@@ -3,6 +3,7 @@
 //! Built for agents: each command is one call, prints JSON or writes a file
 //! you can look at, and every error names its line.
 
+mod arabic;
 mod ease;
 mod font;
 mod num;

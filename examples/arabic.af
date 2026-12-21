@@ -1,0 +1,19 @@
+# Arabic titles: letters join and lines read right to left.
+# Render:  af render arabic.af | sh -c "$(af ffmpeg arabic.af arabic.mp4)"
+
+video 1920x1080 fps=30 duration=5 bg=#0d1b2a
+font bold=../assets/fonts/NotoNaskhArabic-Bold.ttf
+font reg=../assets/fonts/NotoNaskhArabic-Regular.ttf
+sfx whoosh at=0.2 len=0.5 gain=0.08
+sfx pluck at=1.6 f=784 gain=0.12
+
+# Per-letter entrances start from the right, where the line begins.
+text "كيف عاش الملوك قبل الكهرباء؟" font=bold size=120 x=960 y=430 fill=#f4d58d stagger=0.03 rise=40
+  opacity 0:0 0.3:1
+line x=560 y=560 x2=1360 y2=560 width=4 fill=#f4d58d
+  draw 1.0:0 1.6:1 snap
+text "بغداد عام 1258 (Story Studio)" font=reg size=64 x=960 y=660 fill=#e0e1dd from=1.4
+  opacity 1.4:0 1.9:1
+  y 1.4:690 1.9:660 snap
+text "العِلْمُ نُورٌ" font=reg size=72 x=960 y=800 fill=#e0e1dd from=2.2
+  opacity 2.2:0 2.7:1

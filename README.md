@@ -92,6 +92,7 @@ af/src/       the renderer, all Rattle
   scene.rt    .af parser and the per-frame scene graph
   paint.rt    paths, transforms, rasterizer, paints, layers, blur, grain, dither
   font.rt     TrueType outlines and layout
+  arabic.rt   Arabic joining and right-to-left order
   ease.rt     easing curves and keyframes
   sound.rt    the sfx synthesizer and WAV writer
   num.rt      float math from + - * / alone
@@ -138,4 +139,4 @@ The film and the figures in `docs/figures` were made before editing support land
 
 ## Fonts
 
-Inter Display is under the SIL Open Font License, see `assets/fonts/OFL-Inter.txt`.
+Inter Display is under the SIL Open Font License, see `assets/fonts/OFL-Inter.txt`. Noto Naskh Arabic is under the SIL Open Font License, see `assets/fonts/OFL-NotoNaskhArabic.txt`.
