@@ -38,7 +38,7 @@ circle x=960 y=700 r=13
 | `audio path.wav at=S volume=1` | a sound file, mixed in by the command `af ffmpeg` prints |
 | `sfx KIND at=S gain=1 f= len= to=` | a sound af makes itself (see Sound) |
 | `clip path.mp4 at=S from= to= speed=1 volume=1 fade=0` | a piece of footage on the timeline (see Editing) |
-| `include path.af` | splices another file here, indented to where the `include` sits. The path runs to the end of the line or to a ` #` comment; quoting it (`include "my parts/title.af"`) is optional |
+| `include path.af` | splices another file here, indented to where the `include` sits. The path runs to the end of the line or to a ` #` comment; quoting it (`include "my parts/title.af"`) is optional. A bad line in an included file is reported as that file and its line number; the line's text is left out of the error |
 
 ## Elements
 
