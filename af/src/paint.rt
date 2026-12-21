@@ -403,7 +403,9 @@ impl Canvas {
         let (r, g, b) = (c.r * a, c.g * a, c.b * a);
         let w = self.w;
         // Cleared before to the same color: only the box drawn on since then differs.
-        let same = self.cleared && self.blank_of == (r, g, b, a);
+        // A layer starts transparent, independent of the canvas's last clear.
+        let base = self.below.len() == 0;
+        let same = base && self.cleared && self.blank_of == (r, g, b, a);
         let (x0, y0, x1, y1) = if same { self.dirty } else { (0, 0, w, self.h) };
         let (x1, y1) = (if x1 < w { x1 } else { w }, if y1 < self.h { y1 } else { self.h });
         if self.blank.len() != w * 4 || self.blank_of != (r, g, b, a) {
@@ -421,11 +423,12 @@ impl Canvas {
                 y += 1;
             }
         }
-        self.cleared = true;
+        // A layer clear can change the cached row without changing the base.
+        self.cleared = base;
         self.tf = IDENTITY;
         self.opacity = 1.0;
-        // Nothing is drawn over the clear color yet.
-        self.dirty = (0, 0, 0, 0);
+        // A filled layer must composite over its parent across the entire frame.
+        self.dirty = if base { (0, 0, 0, 0) } else { (0, 0, w, self.h) };
     }
 
     /// Marks the whole frame as drawn on, after changing pixels directly.
@@ -874,7 +877,7 @@ impl Canvas {
         let (w, h) = (self.w, self.h);
         // Outside the box drawn on since the clear, every pixel is the clear color: its bytes are
         // copied from one converted row per dither phase.
-        let cleared = self.cleared;
+        let cleared = self.cleared && self.below.len() == 0;
         let (bx0, by0, bx1, by1) = if cleared { self.dirty } else { (0, 0, w, h) };
         let (bx0, bx1) = if bx0 < bx1 { (bx0, bx1) } else { (0, 0) };
         let mut plain: Vec<u8> = Vec::new();

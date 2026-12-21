@@ -1,0 +1,35 @@
+// In a disposable checkout, copy this file to af/src/main.rt, then run
+// tools/build.sh /path/to/rattle && build/af. A nonzero exit identifies the failed check.
+mod num;
+mod paint;
+use paint::{Canvas, Color};
+
+fn solid(c: &Canvas, red: f32, alpha: f32) -> bool {
+    let mut i = 0;
+    while i < c.px.len() {
+        if c.px[i] != red || c.px[i + 1] != 0.0 || c.px[i + 2] != 0.0 || c.px[i + 3] != alpha {
+            return false;
+        }
+        i += 4;
+    }
+    true
+}
+
+fn main() -> u8 {
+    let red = Color { r: 1.0, g: 0.0, b: 0.0 };
+    let black = Color { r: 0.0, g: 0.0, b: 0.0 };
+    let mut c = Canvas::new(3, 2);
+    c.clear(red, 1.0);
+    c.layer();
+    c.clear(red, 1.0);
+    if !solid(&c, 1.0, 1.0) { return 1; }
+    c.unlayer(1.0, 0.0, None);
+    c.layer();
+    if !solid(&c, 0.0, 0.0) { return 2; }
+    c.clear(black, 1.0);
+    c.unlayer(0.5, 0.0, None);
+    if !solid(&c, 0.5, 1.0) { return 3; }
+    c.clear(black, 1.0);
+    if !solid(&c, 0.0, 1.0) { return 4; }
+    0
+}
