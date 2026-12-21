@@ -192,16 +192,26 @@ for start in 0 -0.07; do
   "$af" sound "$t/type.af" "$t/start-$start.wav" >/dev/null
 done
 cmp -s "$t/start-0.wav" "$t/start--0.07.wav" && ok "decimal pre-roll keeps phase" || no "decimal pre-roll shifts ticks"
-for start in 0 -100000000000; do
-  printf 'video 64x64 fps=1 duration=2\nsfx typing at=%s len=1 to=1.00005\n' "$start" > "$t/type.af"
-  "$af" sound "$t/type.af" "$t/phase-$start.wav" >/dev/null
-done
-[ -s "$t/phase-0.wav" ] && cmp -s "$t/phase-0.wav" "$t/phase--100000000000.wav" && ok "whole-step pre-roll keeps the last tick" || no "whole-step pre-roll loses a tick"
-for start in 0.5 -100000000000.5; do
-  printf 'video 64x64 fps=1 duration=2\nsfx typing at=%s len=1 to=1.50005\n' "$start" > "$t/type.af"
-  "$af" sound "$t/type.af" "$t/phase-$start.wav" >/dev/null
-done
-[ -s "$t/phase-0.5.wav" ] && cmp -s "$t/phase-0.5.wav" "$t/phase--100000000000.5.wav" && ok "half-step pre-roll keeps the last tick" || no "half-step pre-roll loses a tick"
+# Both renders could agree even if both lost the second tick. Compare with
+# the exclusive endpoint too, allowing for jitter from -20 to +50 ms.
+phase_wav() { # start, end, file
+  printf 'video 64x64 fps=1 duration=2\nsfx typing at=%s len=1 to=%s\n' "$1" "$2" > "$t/type.af"
+  "$af" sound "$t/type.af" "$3" >/dev/null && [ "$(wc -c < "$3")" -eq 192044 ]
+}
+tick_window() { # file, time in ms, expected activity (0 or 1)
+  od -An -v -tu1 -j $((44 + ($2 - 20) * 96)) -N 6720 "$1" |
+    awk -v want="$3" '{ n += NF; for (i=1; i<=NF; i++) if ($i) heard=1 } END { exit !(n == 6720 && heard+0 == want) }'
+}
+phase_pair() { # start, pre-roll start, exclusive end, inclusive case, tick in ms
+  phase_wav "$1" "$4" "$t/full.wav" &&
+    phase_wav "$2" "$4" "$t/early.wav" &&
+    phase_wav "$1" "$3" "$t/short.wav" &&
+    cmp -s "$t/full.wav" "$t/early.wav" &&
+    tick_window "$t/full.wav" "$5" 1 &&
+    tick_window "$t/short.wav" "$5" 0
+}
+phase_pair 0 -100000000000 1 1.00005 1000 && ok "whole-step pre-roll keeps the last tick" || no "whole-step pre-roll tick"
+phase_pair 0.5 -100000000000.5 1.5 1.50005 1500 && ok "half-step pre-roll keeps the last tick" || no "half-step pre-roll tick"
 
 # Round 2: warnings, decimals, poly, sheet ranges.
 printf 'video 640x360 fps=30 duration=2\nfont b=%s\ncircle x=10 r=4 from=3\ntext "Wide enough to leave the frame" font=b size=200 x=320 y=180\n  opacity 0:0 5:1\n' "$F" > "$t/warn.af"
