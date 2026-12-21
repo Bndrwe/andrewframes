@@ -194,11 +194,19 @@ for start in 0 -100000000000; do
   "$af" sound "$t/type.af" "$t/phase-$start.wav" >/dev/null
 done
 [ -s "$t/phase-0.wav" ] && cmp -s "$t/phase-0.wav" "$t/phase--100000000000.wav" && ok "whole-step pre-roll keeps the last tick" || no "whole-step pre-roll loses a tick"
+for start in 0.5 -100000000000.5; do
+  printf 'video 64x64 fps=1 duration=2\nsfx typing at=%s len=1 to=1.50005\n' "$start" > "$t/type.af"
+  "$af" sound "$t/type.af" "$t/phase-$start.wav" >/dev/null
+done
+[ -s "$t/phase-0.5.wav" ] && cmp -s "$t/phase-0.5.wav" "$t/phase--100000000000.5.wav" && ok "half-step pre-roll keeps the last tick" || no "half-step pre-roll loses a tick"
 
 # Round 2: warnings, decimals, poly, sheet ranges.
 printf 'video 640x360 fps=30 duration=2\nfont b=%s\ncircle x=10 r=4 from=3\ntext "Wide enough to leave the frame" font=b size=200 x=320 y=180\n  opacity 0:0 5:1\n' "$F" > "$t/warn.af"
 has "warns: never shown" 'line 3: never shown' "$af" check "$t/warn.af"
 has "warns: text off frame" 'runs off the frame' "$af" check "$t/warn.af"
+printf 'video 640x360 fps=30 duration=2\nfont b=%s\ntext "abc" font=b size=40 scale=-1 x=0 align=left\ntext "abc" font=b size=40 scale=-1 x=640 align=right\n' "$F" > "$t/mirror.af"
+has "warns: mirrored text past left" 'line 3: the text runs off the frame' "$af" check "$t/mirror.af"
+has "warns: mirrored text past right" 'line 4: the text runs off the frame' "$af" check "$t/mirror.af"
 has "warns: keyframe after end" 'line 5: its last' "$af" check "$t/warn.af"
 has "no warnings on launch" '"warnings":[]' "$af" check "$L"
 printf 'video 640x360 fps=30 duration=2\nrect x=10 from=3 to=4\nsfx typing at=0.5 to=5\nsfx boom at=3\n' > "$t/warn2.af"
