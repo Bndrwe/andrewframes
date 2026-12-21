@@ -362,9 +362,15 @@ pub struct Canvas {
     // the boxes of the layers below. Spare buffers are kept all zero.
     dirty: (usize, usize, usize, usize),
     marks: Vec<(usize, usize, usize, usize)>,
-    // A whole frame of the last clear color, copied in one block.
+    // One row of the last clear color, copied row by row (a whole frame of it
+    // would cost every worker another frame of memory).
     blank: Vec<f32>,
     blank_of: (f32, f32, f32, f32),
+    // Whether clear() has run: from then on, everything outside `dirty` is the clear color.
+    cleared: bool,
+    // Scratch for blur passes, kept between frames so a blurred layer does
+    // not allocate a frame-sized buffer each time. Every element used is written first.
+    scratch: Vec<f32>,
     pub tf: Transform,
     pub opacity: f32,
 }
@@ -383,6 +389,8 @@ impl Canvas {
             marks: Vec::new(),
             blank: Vec::new(),
             blank_of: (0.0, 0.0, 0.0, 0.0),
+            cleared: false,
+            scratch: Vec::new(),
             tf: IDENTITY,
             opacity: 1.0,
         }
@@ -391,12 +399,27 @@ impl Canvas {
     /// Fills with `c` at alpha `a`, premultiplied.
     pub fn clear(&mut self, c: Color, a: f32) {
         let (r, g, b) = (c.r * a, c.g * a, c.b * a);
-        let n = self.px.len();
-        if self.blank.len() != n || self.blank_of != (r, g, b, a) {
-            self.blank = tiled(n, &[r, g, b, a]);
+        let w = self.w;
+        // Cleared before to the same color: only the box drawn on since then differs.
+        let same = self.cleared && self.blank_of == (r, g, b, a);
+        let (x0, y0, x1, y1) = if same { self.dirty } else { (0, 0, w, self.h) };
+        let (x1, y1) = (if x1 < w { x1 } else { w }, if y1 < self.h { y1 } else { self.h });
+        if self.blank.len() != w * 4 || self.blank_of != (r, g, b, a) {
+            self.blank = tiled(w * 4, &[r, g, b, a]);
             self.blank_of = (r, g, b, a);
         }
-        self.px.copy_from_slice(&self.blank);
+        if x0 < x1 && y0 < y1 {
+            let (row, px) = (&self.blank[x0 * 4..x1 * 4], &mut self.px[..]);
+            let len = (x1 - x0) * 4;
+            let mut p = (y0 * w + x0) * 4;
+            let mut y = y0;
+            while y < y1 {
+                px[p..p + len].copy_from_slice(row);
+                p += w * 4;
+                y += 1;
+            }
+        }
+        self.cleared = true;
         self.tf = IDENTITY;
         self.opacity = 1.0;
         // Nothing is drawn over the clear color yet.
@@ -582,28 +605,11 @@ impl Canvas {
             let mut p = ((y0 + row) * w + x0) * 4;
             let mut s = 0.0f32;
             let mut xx = fl(x0) + 0.5;
-            let ry = (yy - ay) * (yy - ay);
-            // Radial: the distance is exact every 16 pixels and linear between,
-            // off by under 1/4 of a level 32 px or more from the center.
-            let mut e1 = xx - ax;
-            let mut d1 = if kind == 2 { root(e1 * e1 + ry) } else { 0.0 };
-            let (mut d, mut step, mut near, mut next) = (0.0f32, 0.0f32, false, 0);
+            // Solid or linear: radial returned above. The linear gradient's
+            // row term is the same for every pixel in the row.
+            let ty = (yy - ay) * dy;
             let mut col = 0;
             while col < bw {
-                if kind == 2 {
-                    if col == next {
-                        d = d1;
-                        e1 += 16.0;
-                        d1 = root(e1 * e1 + ry);
-                        near = d < 32.0 || d1 < 32.0;
-                        step = (d1 - d) * 0.0625;
-                        next = col + 16;
-                    } else if near {
-                        d = root((xx - ax) * (xx - ax) + ry);
-                    } else {
-                        d += step;
-                    }
-                }
                 let e = acc[a0 + col];
                 if e != 0.0 {
                     s += e;
@@ -613,7 +619,7 @@ impl Canvas {
                 if cov > 0.0005 {
                     let (mut r, mut g, mut b) = (r0, g0, b0);
                     if kind != 0 {
-                        let t = if kind == 2 { d * inv } else { ((xx - ax) * dx + (yy - ay) * dy) * inv };
+                        let t = ((xx - ax) * dx + ty) * inv;
                         let t = if t > 1.0 { 1.0 } else if t > 0.0 { t } else { 0.0 };
                         r += dr * t;
                         g += dg * t;
@@ -675,7 +681,7 @@ impl Canvas {
         let (w, h) = (self.w, self.h);
         let mut bx = self.dirty;
         if blur > 0.5 && bx.0 < bx.2 {
-            blur_rgba(&mut top[..], w, h, blur);
+            blur_rgba(&mut top[..], w, h, blur, &mut self.scratch);
             bx = (0, 0, w, h);
         }
         // The mask's coverage, over the mask's own box.
@@ -866,7 +872,7 @@ impl Canvas {
         let (w, h) = (self.w, self.h);
         // Outside the box drawn on since the clear, every pixel is the clear color: its bytes are
         // copied from one converted row per dither phase.
-        let cleared = self.blank.len() == w * h * 4;
+        let cleared = self.cleared;
         let (bx0, by0, bx1, by1) = if cleared { self.dirty } else { (0, 0, w, h) };
         let (bx0, bx1) = if bx0 < bx1 { (bx0, bx1) } else { (0, 0) };
         let mut plain: Vec<u8> = Vec::new();
@@ -1083,31 +1089,38 @@ fn edge(acc: &mut [f32], x0: f32, y0: f32, x1: f32, y1: f32, stride: usize, h: u
 
 /// About a gaussian: three box passes each way. Big radii run on a smaller copy,
 /// so the cost stays flat as the blur grows.
-fn blur_rgba(buf: &mut [f32], w: usize, h: usize, radius: f32) {
+fn blur_rgba(buf: &mut [f32], w: usize, h: usize, radius: f32, scratch: &mut Vec<f32>) {
     let mut f = 1;
     while radius / fl(f) > 6.0 && f < 16 {
         f *= 2;
     }
     if f == 1 {
-        boxes(buf, w, h, radius);
+        boxes(buf, w, h, radius, scratch);
         return;
     }
     let (sw, sh) = ((w + f - 1) / f, (h + f - 1) / f);
     let mut small_vec = zeros(sw * sh * 4);
     let small = &mut small_vec[..];
     let inv = 1.0 / fl(f * f);
+    // Row by row, in the same order as a flat pass, so the sums round the same way.
+    let mut y = 0;
     let mut i = 0;
-    while i < w * h {
-        let (x, y) = (i % w, i / w);
-        let s = ((y / f) * sw + x / f) * 4;
-        let mut k = 0;
-        while k < 4 {
-            small[s + k] += buf[i * 4 + k] * inv;
-            k += 1;
+    while y < h {
+        let srow = (y / f) * sw;
+        let mut x = 0;
+        while x < w {
+            let s = (srow + x / f) * 4;
+            let mut k = 0;
+            while k < 4 {
+                small[s + k] += buf[i + k] * inv;
+                k += 1;
+            }
+            i += 4;
+            x += 1;
         }
-        i += 1;
+        y += 1;
     }
-    boxes(small, sw, sh, radius / fl(f));
+    boxes(small, sw, sh, radius / fl(f), scratch);
     // Where each column samples the small copy, worked out once per column.
     let (mut xas, mut txs) = (Vec::new(), Vec::new());
     let mut x = 0;
@@ -1142,10 +1155,13 @@ fn blur_rgba(buf: &mut [f32], w: usize, h: usize, radius: f32) {
     }
 }
 
-fn boxes(buf: &mut [f32], w: usize, h: usize, radius: f32) {
+fn boxes(buf: &mut [f32], w: usize, h: usize, radius: f32, scratch: &mut Vec<f32>) {
     let r = cell(radius * 0.6, 4096) + 1;
-    let mut tmp_vec = zeros(buf.len());
-    let tmp = &mut tmp_vec[..];
+    if scratch.len() < buf.len() {
+        *scratch = zeros(buf.len());
+    }
+    // The first pass writes every element of tmp before anything reads it.
+    let tmp = &mut scratch[..buf.len()];
     let mut pass = 0;
     while pass < 3 {
         box_pass(buf, tmp, w, h, r, 4, w * 4);
