@@ -161,6 +161,8 @@ sound_check "typing with to equal to at is silent" "at=0.6 to=0.6" silent
 sound_check "typing with a negative to is silent" "at=0.6 to=-1" silent
 sound_check "typing skips ticks before the film" "at=-6000" ticks
 sound_check "typing keeps the phase of a negative start" "at=-0.25 len=0.5 to=0.2" silent
+sound_check "typing skips a pre-roll tick at the excluded end" "at=-1.1 len=0.3 to=0.1" silent
+sound_check "typing includes a pre-roll tick before the end" "at=-1.1 len=0.3 to=0.11" ticks
 sound_check "bed without to can start before the film" "at=-2" ticks bed
 sound_check "bed ending before the film is silent" "at=-2 to=-1" silent bed
 printf 'sfx typing\nvideo 64x64 fps=1 duration=6000\n' > "$t/limit.af"
