@@ -183,6 +183,14 @@ fn tick_boundary(ticks: f64, scale: f64) -> f64 {
 }
 
 impl Sfx {
+    /// Length of one voice. Typing and bed use an end time instead.
+    pub fn voice_len(&self) -> f64 {
+        if self.len > 0.0 { return self.len; }
+        // boom, hit, tick, pluck, whoosh, rise (see SOUNDS below).
+        let defaults = [1.6, 0.35, 0.03, 0.9, 0.6, 1.2];
+        defaults[self.kind]
+    }
+
     pub fn typing_step(&self) -> f64 {
         if self.len > 0.0 { self.len } else { 0.055 }
     }
@@ -209,7 +217,7 @@ impl Sfx {
         if span <= 0.0 { return 0.0; }
         // A phase computed from a negative start carries the rounding error
         // of that original timestamp. It may coincide with the excluded end.
-        let scale = if self.at < 0.0 { end - self.at } else { end };
+        let scale = if self.at < 0.0 && start > 0.0 { end - self.at } else { end };
         if self.at < 0.0 && start > 0.0 && span < 0.5 * step && span <= 1.0e-15 * scale {
             return 0.0;
         }
@@ -1235,10 +1243,11 @@ pub fn warnings(s: &Scene) -> Vec<String> {
     let mut k = 0;
     while k < s.sfx.len() {
         let x = s.sfx[k];
+        let until = if x.kind < 6 { x.at + x.voice_len() } else { x.to };
         if x.at >= s.duration {
             out.push(format!("{}: sfx {} at {} s starts after the video ends ({} s)", s.sfx_at[k], SOUNDS[x.kind], num::show(x.at), end));
-        } else if x.to > s.duration + 0.0005 {
-            out.push(format!("{}: sfx {} runs to {} s, past the video's end ({} s): the rest is cut", s.sfx_at[k], SOUNDS[x.kind], num::show(x.to), end));
+        } else if until > s.duration + 0.0005 {
+            out.push(format!("{}: sfx {} runs to {} s, past the video's end ({} s): the rest is cut", s.sfx_at[k], SOUNDS[x.kind], num::show(until), end));
         }
         k += 1;
     }

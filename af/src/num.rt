@@ -276,7 +276,12 @@ pub fn fixed(x: f64, places: usize) -> String {
         i += 1;
     }
     let unit = int(scale) as u64;
-    let m = int(x * scale);
+    // Multiplication can move a decimal tie just below the half, as in
+    // 1.005 * 100. Compare in the input's units to avoid rounding up a
+    // distinct value just below the tie.
+    let scaled = x * scale;
+    let half = floor(scaled) + 0.5;
+    let m = int(if x == half / scale { half } else { scaled });
     let (sign, m) = if m < 0 { ("-", (0 - m) as u64) } else { ("", m as u64) };
     if places == 0 {
         return format!("{}{}", sign, m);

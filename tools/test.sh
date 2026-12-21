@@ -189,6 +189,11 @@ for start in 0 -0.07; do
   "$af" sound "$t/type.af" "$t/start-$start.wav" >/dev/null
 done
 cmp -s "$t/start-0.wav" "$t/start--0.07.wav" && ok "decimal pre-roll keeps phase" || no "decimal pre-roll shifts ticks"
+for start in 0 -100000000000; do
+  printf 'video 64x64 fps=1 duration=2\nsfx typing at=%s len=1 to=1.00005\n' "$start" > "$t/type.af"
+  "$af" sound "$t/type.af" "$t/phase-$start.wav" >/dev/null
+done
+[ -s "$t/phase-0.wav" ] && cmp -s "$t/phase-0.wav" "$t/phase--100000000000.wav" && ok "whole-step pre-roll keeps the last tick" || no "whole-step pre-roll loses a tick"
 
 # Round 2: warnings, decimals, poly, sheet ranges.
 printf 'video 640x360 fps=30 duration=2\nfont b=%s\ncircle x=10 r=4 from=3\ntext "Wide enough to leave the frame" font=b size=200 x=320 y=180\n  opacity 0:0 5:1\n' "$F" > "$t/warn.af"
@@ -200,6 +205,9 @@ printf 'video 640x360 fps=30 duration=2\nrect x=10 from=3 to=4\nsfx typing at=0.
 has "warns: starts after the end" 'line 2: never shown: it starts at 3 s, after' "$af" check "$t/warn2.af"
 has "warns: sfx runs past the end" 'line 3: sfx typing runs to 5 s' "$af" check "$t/warn2.af"
 has "warns: sfx starts after the end" 'line 4: sfx boom at 3 s starts after' "$af" check "$t/warn2.af"
+printf 'video 640x360 fps=30 duration=1\nsfx boom at=0.9 len=0.5\nsfx boom at=0.1\n' > "$t/tails.af"
+has "warns: explicit sound length" 'line 2: sfx boom runs to 1.4 s' "$af" check "$t/tails.af"
+has "warns: default sound length" 'line 3: sfx boom runs to 1.7 s' "$af" check "$t/tails.af"
 # decimals renders exactly the text it stands for.
 same() { # name, text with {} and options, the plain text it must equal
   printf 'video 160x64 fps=1 duration=1 gray\nfont b=%s\ntext "%s" font=b size=30 x=80 y=32 %s\n' "$F" "{}" "$2" > "$t/d1.af"
@@ -208,6 +216,8 @@ same() { # name, text with {} and options, the plain text it must equal
   [ "$a" = "$b" ] && [ "${a%% *}" != "4294967295" ] && ok "$1" || no "$1 ($a vs $b)"
 }
 same "decimals=2 draws 1.77" "value=1.77 decimals=2" "1.77"
+same "decimals rounds a decimal tie up" "value=1.005 decimals=2" "1.01"
+same "decimals just below a tie" "value=1.004999 decimals=2" "1.00"
 same "decimals=1 pads 3 to 3.0" "value=3 decimals=1" "3.0"
 same "decimals rounds 9.996 up to 10.00" "value=9.996 decimals=2" "10.00"
 same "decimals drops the sign of -0.004" "value=-0.004 decimals=2" "0.00"

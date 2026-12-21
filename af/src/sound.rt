@@ -44,10 +44,6 @@ fn add(out: &mut Vec<f64>, at: f64, i: usize, v: f64) {
     }
 }
 
-fn len_or(x: &Sfx, d: f64) -> f64 {
-    if x.len > 0.0 { x.len } else { d }
-}
-
 fn f_or(x: &Sfx, d: f64) -> f64 {
     if x.f > 0.0 { x.f } else { d }
 }
@@ -57,7 +53,7 @@ fn voice(out: &mut Vec<f64>, x: &Sfx, at: f64, salt: u32) {
     let g = x.gain;
     if x.kind == 0 {
         // boom: a pitch-dropping sine with a click, softly clipped.
-        let (len, f0) = (len_or(x, 1.6), f_or(x, 58.0));
+        let (len, f0) = (x.voice_len(), f_or(x, 58.0));
         let mut phase = 0.0;
         let mut i = 0;
         while (fd(i)) < len * RATE {
@@ -70,7 +66,7 @@ fn voice(out: &mut Vec<f64>, x: &Sfx, at: f64, salt: u32) {
     } else if x.kind == 1 || x.kind == 2 {
         // hit: bright noise over a low thump. tick: a tiny bright click.
         let tick = x.kind == 2;
-        let len = len_or(x, if tick { 0.03 } else { 0.35 });
+        let len = x.voice_len();
         let mut lp = Lowpass::new(if tick { 4000.0 } else { 2500.0 });
         let mut i = 0;
         while (fd(i)) < len * RATE {
@@ -87,7 +83,7 @@ fn voice(out: &mut Vec<f64>, x: &Sfx, at: f64, salt: u32) {
         }
     } else if x.kind == 3 {
         // pluck: a decaying tone with its octave.
-        let (len, f) = (len_or(x, 0.9), f_or(x, 880.0));
+        let (len, f) = (x.voice_len(), f_or(x, 880.0));
         let mut i = 0;
         while (fd(i)) < len * RATE {
             let t = fd(i) / RATE;
@@ -97,7 +93,7 @@ fn voice(out: &mut Vec<f64>, x: &Sfx, at: f64, salt: u32) {
         }
     } else if x.kind == 4 {
         // whoosh: filtered noise that swells and fades. f < 0 plays it backwards.
-        let len = len_or(x, 0.6);
+        let len = x.voice_len();
         let mut lp = Lowpass::new(1800.0);
         let total = num::cell(len * RATE, 1 << 32);
         let mut i = 0;
@@ -111,7 +107,7 @@ fn voice(out: &mut Vec<f64>, x: &Sfx, at: f64, salt: u32) {
         }
     } else if x.kind == 5 {
         // rise: a sweep up three octaves under growing noise.
-        let len = len_or(x, 1.2);
+        let len = x.voice_len();
         let mut lp = Lowpass::new(1200.0);
         let mut phase = 0.0;
         let mut i = 0;
