@@ -212,6 +212,9 @@ phase_pair() { # start, pre-roll start, exclusive end, inclusive case, tick in m
 }
 phase_pair 0 -100000000000 1 1.00005 1000 && ok "whole-step pre-roll keeps the last tick" || no "whole-step pre-roll tick"
 phase_pair 0.5 -100000000000.5 1.5 1.50005 1500 && ok "half-step pre-roll keeps the last tick" || no "half-step pre-roll tick"
+phase_pair 0.5 -0.5 0.5 0.500000000000001 500 &&
+  phase_wav -0.5 0.5 "$t/exact.wav" && cmp -s "$t/short.wav" "$t/exact.wav" &&
+  ok "pre-roll preserves a positive interval at the first tick" || no "first tick near the excluded end"
 
 # Round 2: warnings, decimals, poly, sheet ranges.
 printf 'video 640x360 fps=30 duration=2\nfont b=%s\ncircle x=10 r=4 from=3\ntext "Wide enough to leave the frame" font=b size=200 x=320 y=180\n  opacity 0:0 5:1\n' "$F" > "$t/warn.af"
