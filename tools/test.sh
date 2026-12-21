@@ -215,6 +215,8 @@ phase_pair 0.5 -100000000000.5 1.5 1.50005 1500 && ok "half-step pre-roll keeps 
 phase_pair 0.5 -0.5 0.5 0.500000000000001 500 &&
   phase_wav -0.5 0.5 "$t/exact.wav" && cmp -s "$t/short.wav" "$t/exact.wav" &&
   ok "pre-roll preserves a positive interval at the first tick" || no "first tick near the excluded end"
+phase_pair 0.5 -0.5 1.5 1.500000000000002 1500 && tick_window "$t/early.wav" 500 1 &&
+  ok "pre-roll keeps both ticks just past the second boundary" || no "second tick near the excluded end"
 
 # Round 2: warnings, decimals, poly, sheet ranges.
 printf 'video 640x360 fps=30 duration=2\nfont b=%s\ncircle x=10 r=4 from=3\ntext "Wide enough to leave the frame" font=b size=200 x=320 y=180\n  opacity 0:0 5:1\n' "$F" > "$t/warn.af"

@@ -215,10 +215,7 @@ impl Sfx {
         let span = end - start;
         let step = self.typing_step();
         if span <= 0.0 { return 0.0; }
-        // After skipping the pre-roll, compare the remaining phase (at most
-        // one step) and end. A distant start must not widen this boundary.
-        let scale = if self.at < 0.0 && start > 0.0 { end + step } else { end };
-        if self.at < 0.0 && start > 0.0 && span < 0.5 * step && span <= 1.0e-15 * scale {
+        if self.at < 0.0 && start > 0.0 && span < 0.5 * step && span <= 1.0e-15 * (end + step) {
             // At a near tie, recover the phase in common decimal units when
             // both inputs round-trip. Only the calculated start can have
             // drifted. Keep the exclusive endpoint at its full precision.
@@ -233,7 +230,9 @@ impl Sfx {
                 unit = unit * 10.0;
             }
         }
-        num::ceil(tick_boundary(span / step, scale / step))
+        // Subsequent ticks use the same boundary as a sequence starting
+        // at the equivalent nonnegative time.
+        num::ceil(tick_boundary(span / step, end / step))
     }
 }
 
