@@ -3,7 +3,7 @@
 
 use crate::num::{self, fd};
 use crate::paint::hash;
-use crate::scene::{Scene, Sfx};
+use crate::scene::{Scene, Sfx, MAX_TYPING_TICKS};
 
 const RATE: f64 = 48000.0;
 const TAU: f64 = 6.283185307179586;
@@ -136,12 +136,12 @@ pub fn render(s: &Scene) -> Vec<i16> {
         let salt = hash(k as u32 + 1);
         if x.kind == 6 {
             // typing: ticks every `len` seconds from `at` to `to` (default: the end).
-            let step = len_or(&x, 0.055);
+            let step = x.typing_step();
             // Left out, `to` is the end; written, it is kept, so to= at or before at= stays silent.
             let end = if x.to < 0.0 { s.duration } else { x.to };
             let mut t = x.at;
             let mut i = 0u32;
-            while t < end && i < 100000 {
+            while t < end && i < MAX_TYPING_TICKS {
                 let jitter = noise(i as usize, salt) * 0.01;
                 let tick = Sfx { kind: 2, at: 0.0, gain: x.gain * (0.7 + 0.2 * noise(i as usize, salt ^ 1)), f: 0.0, len: 0.0, to: 0.0 };
                 voice(&mut out, &tick, t + jitter, hash(salt ^ i));
