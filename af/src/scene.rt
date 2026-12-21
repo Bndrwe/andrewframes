@@ -177,6 +177,17 @@ impl Sfx {
     pub fn typing_step(&self) -> f64 {
         if self.len > 0.0 { self.len } else { 0.055 }
     }
+
+    /// Keep the phase of a sequence that starts before the film. Skip the
+    /// pre-roll in one step so it consumes neither time nor the tick budget.
+    pub fn typing_start(&self) -> f64 {
+        if self.at >= 0.0 {
+            return self.at;
+        }
+        let step = self.typing_step();
+        let start = self.at + num::ceil(-self.at / step) * step;
+        if start > 0.0 && start < step { start } else { 0.0 }
+    }
 }
 
 pub const SOUNDS: [&str; 8] = ["boom", "hit", "tick", "pluck", "whoosh", "rise", "typing", "bed"];
@@ -365,7 +376,7 @@ pub fn parse(src: &str, dir: &str) -> Result<Scene, String> {
     while k < s.sfx.len() {
         let x = s.sfx[k];
         if x.kind == 6 {
-            let limit = x.at + x.typing_step() * fd(MAX_TYPING_TICKS as usize);
+            let limit = x.typing_start() + x.typing_step() * fd(MAX_TYPING_TICKS as usize);
             if s.duration > limit && (x.to < 0.0 || x.to > limit) {
                 return Err(format!("sfx {}: typing exceeds {} ticks, increase len or shorten the interval", k + 1, MAX_TYPING_TICKS));
             }

@@ -138,19 +138,20 @@ pub fn render(s: &Scene) -> Vec<i16> {
             // typing: ticks every `len` seconds from `at` to `to` (default: the end).
             let step = x.typing_step();
             // Left out, `to` is the end; written, it is kept, so to= at or before at= stays silent.
-            let end = if x.to < 0.0 { s.duration } else { x.to };
-            let mut t = x.at;
+            let end = if x.to < 0.0 || x.to > s.duration { s.duration } else { x.to };
+            let start = x.typing_start();
             let mut i = 0u32;
-            while t < end && i < MAX_TYPING_TICKS {
+            while i < MAX_TYPING_TICKS {
+                let t = start + fd(i as usize) * step;
+                if t >= end { break; }
                 let jitter = noise(i as usize, salt) * 0.01;
                 let tick = Sfx { kind: 2, at: 0.0, gain: x.gain * (0.7 + 0.2 * noise(i as usize, salt ^ 1)), f: 0.0, len: 0.0, to: 0.0 };
                 voice(&mut out, &tick, t + jitter, hash(salt ^ i));
-                t += step;
                 i += 1;
             }
         } else if x.kind == 7 {
             // bed: a low fifth that breathes, fading in and out with the film.
-            let end = if x.to > x.at { x.to } else { s.duration };
+            let end = if x.to < 0.0 { s.duration } else { x.to };
             let mut i = num::cell(crate::ease::clamp(x.at, 0.0, s.duration) * RATE, 1 << 32);
             while i < total && (fd(i)) < end * RATE {
                 let t = fd(i) / RATE;
