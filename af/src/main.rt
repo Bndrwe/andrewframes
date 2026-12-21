@@ -74,6 +74,13 @@ fn say(s: &str) {
     let _ = out.flush();
 }
 
+fn say_err(s: &str) {
+    let mut out = std::io::stderr();
+    let _ = out.write_all(s.as_bytes());
+    let _ = out.write_all(b"\n");
+    let _ = out.flush();
+}
+
 fn load(path: &str) -> Result<Scene, String> {
     let src = match std::fs::read_to_string(path) {
         Ok(s) => s,
@@ -436,9 +443,10 @@ fn ffmpeg(s: &Scene, out: &str) -> Result<(), String> {
     }
     if graph.len() > 0 {
         graph.pop();
-        cmd.push_str(&format!(" -filter_complex {} -map {}", quoted(&graph), video));
+        // Quote the labels. An unquoted [v] or [out] is a shell glob.
+        cmd.push_str(&format!(" -filter_complex {} -map {}", quoted(&graph), quoted(video)));
         if sounds.len() > 0 {
-            cmd.push_str(" -map [out] -c:a aac -b:a 192k");
+            cmd.push_str(&format!(" -map {} -c:a aac -b:a 192k", quoted("[out]")));
         }
     }
     cmd.push_str(&format!(
@@ -560,7 +568,16 @@ fn main() -> u8 {
     match run(&args) {
         Ok(()) => 0,
         Err(e) => {
-            say(&format!("{{\"ok\":false,\"error\":{}}}", json(&e)));
+            let msg = format!("{{\"ok\":false,\"error\":{}}}", json(&e));
+            // Only `af ffmpeg` is substituted into a shell: `sh -c "$(af ffmpeg ...)"`.
+            // Its error stays on stderr. stdout is `exit 1`, so the shell fails
+            // instead of running the error text or an empty command.
+            if args.len() > 1 && args[1] == "ffmpeg" {
+                say_err(&msg);
+                say("exit 1");
+            } else {
+                say(&msg);
+            }
             1
         }
     }

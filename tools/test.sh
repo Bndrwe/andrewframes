@@ -58,6 +58,48 @@ printf 'circle x=10 y=10 r=4\n' > "$t/sub.af"
 mkdir -p "$t/my parts" && cp "$t/sub.af" "$t/my parts/sub.af"
 printf 'video 64x64 fps=1 duration=1\ninclude sub.af # a comment\ninclude "my parts/sub.af"\ninclude my parts/sub.af\n' > "$t/inc.af"
 has "include: comment, quoted, unquoted with a space" '"elements":3' "$af" check "$t/inc.af"
+
+# `$(af ffmpeg ...)` runs whatever af prints. A failing scene used to print
+# its error there, and the backticks around a bad token run as a shell command.
+# The token is quoted so the whole `touch PWNED` is what those backticks wrap.
+printf 'video 64x64 fps=1 duration=1\n"touch PWNED"\n' > "$t/evil.af"
+ffmpeg_status=0
+stdout=$("$af" ffmpeg "$t/evil.af" "$t/evil.mp4" 2>"$t/evil.err") || ffmpeg_status=$?
+grep -q '"ok":false' "$t/evil.err" && [ "$ffmpeg_status" -ne 0 ] && [ "$stdout" = "exit 1" ] &&
+  ok "ffmpeg error is exit 1 on stdout" || no "ffmpeg error is exit 1 on stdout (status $ffmpeg_status stdout <$stdout>)"
+shell_status=0
+(cd "$t" && sh -c "$("$af" ffmpeg evil.af evil.mp4)") >/dev/null 2>&1 || shell_status=$?
+[ "$shell_status" -ne 0 ] && [ ! -e "$t/PWNED" ] && ok "ffmpeg error is not a shell command" || no "ffmpeg error is not a shell command (status $shell_status)"
+
+# -map labels are single-quoted, so [v] and [out] are not globs when v, o, u, t exist.
+mkdir -p "$t/glob"
+touch "$t/glob/v" "$t/glob/o" "$t/glob/u" "$t/glob/t"
+printf 'video 64x64 fps=1 duration=1\nclip a.mp4 volume=0\nsfx tick at=0.1\n' > "$t/glob/m.af"
+cmd=$("$af" ffmpeg "$t/glob/m.af" "$t/glob/out.mp4" 2>"$t/glob.err")
+printf '%s\n' "$cmd" | grep -F -q -- "-map '[v]'" && printf '%s\n' "$cmd" | grep -F -q -- "-map '[out]'" &&
+  ! printf '%s\n' "$cmd" | grep -F -q -- "-map [v]" && ! printf '%s\n' "$cmd" | grep -F -q -- "-map [out]" &&
+  ok "ffmpeg map labels are single-quoted" || no "ffmpeg map labels are single-quoted: $cmd"
+words=$(cd "$t/glob" && printf '%s\n' "$cmd" | sh -c 'IFS= read -r line; eval "set -- $line"; for w in "$@"; do printf "%s\n" "$w"; done')
+printf '%s\n' "$words" | grep -F -x -q '[v]' && printf '%s\n' "$words" | grep -F -x -q '[out]' &&
+  ok "shell does not glob map labels" || no "shell does not glob map labels: $words"
+
+# A bad line in an included file names the file and line, not the line's text.
+marker=SECRET_MARKER_do_not_leak
+printf '%s\n' "$marker" > "$t/secret.txt"
+printf 'video 64x64 fps=1 duration=1\ninclude secret.txt\n' > "$t/leak.af"
+out=$("$af" check "$t/leak.af" 2>&1)
+case $out in
+  *"$marker"*) no "include error hides the line: $out" ;;
+  *'line 1'*secret.txt*) ok "include error names file and line" ;;
+  *) no "include error names file and line: $out" ;;
+esac
+
+# A bad line in the scene itself still explains itself, on stdout.
+out=$("$af" check "$t/bad.af" 2>/dev/null)
+case $out in
+  *'"ok":false'*'line 2'*oops*) ok "check error stays on stdout" ;;
+  *) no "check error stays on stdout: $out" ;;
+esac
 printf 'video 640x360 fps=30 duration=1\nfont b=%s\ntext "{}" font=b align=right align=num value=42\n' "$F" > "$t/num.af"
 has "align=num" '"ok":true' "$af" check "$t/num.af"
 printf 'video 640x360 fps=30 duration=1\nfont b=%s\ntext "one\\ntwo" font=b size=60 x=320 y=180\n' "$F" > "$t/lines.af"

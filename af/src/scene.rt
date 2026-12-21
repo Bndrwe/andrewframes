@@ -346,7 +346,8 @@ fn path_in(dir: &str, p: &str) -> String {
     if p.starts_with("/") || dir == "" { String::from(p) } else { format!("{}/{}", dir, p) }
 }
 
-/// Parses a scene. Paths in it are relative to `dir`. Errors read `line N: ...`.
+/// Parses a scene. Paths in it are relative to `dir`. Errors read `line N: ...`,
+/// or `line N (in file)` when the line came from an included file.
 pub fn parse(src: &str, dir: &str) -> Result<Scene, String> {
     let mut s = Scene {
         width: 1920,
@@ -396,6 +397,16 @@ pub fn parse(src: &str, dir: &str) -> Result<Scene, String> {
     Ok(s)
 }
 
+/// `line N: detail` in the scene itself. An included file contributes only
+/// `line N`: its text can be a local file the scene should not print.
+fn line_err(depth: u32, n: usize, detail: String) -> String {
+    if depth > 0 {
+        let _ = detail;
+        return format!("line {}", n);
+    }
+    format!("line {}: {}", n, detail)
+}
+
 fn lines(s: &mut Scene, open: &mut Vec<usize>, src: &str, dir: &str, depth: u32) -> Result<(), String> {
     let mut n = 0;
     for raw in src.lines() {
@@ -403,7 +414,7 @@ fn lines(s: &mut Scene, open: &mut Vec<usize>, src: &str, dir: &str, depth: u32)
         let body = raw.trim_start();
         if body.starts_with("include ") || body.starts_with("include\t") {
             if depth > 8 {
-                return Err(format!("line {}: includes nest too deeply", n));
+                return Err(line_err(depth, n, String::from("includes nest too deeply")));
             }
             // A "quoted path" is tokenized like any line. An unquoted path is the
             // rest of the line as before, spaces included, up to a ` #` comment.
@@ -411,10 +422,10 @@ fn lines(s: &mut Scene, open: &mut Vec<usize>, src: &str, dir: &str, depth: u32)
             let path = if rest.starts_with("\"") {
                 let t = match tokens(raw) {
                     Ok(t) => t,
-                    Err(e) => return Err(format!("line {}: {}", n, e)),
+                    Err(e) => return Err(line_err(depth, n, e)),
                 };
                 if t.len() != 2 {
-                    return Err(format!("line {}: write include \"PATH\" with nothing after it but a # comment", n));
+                    return Err(line_err(depth, n, String::from("write include \"PATH\" with nothing after it but a # comment")));
                 }
                 t[1].clone()
             } else {
@@ -429,12 +440,12 @@ fn lines(s: &mut Scene, open: &mut Vec<usize>, src: &str, dir: &str, depth: u32)
                 String::from(cut.trim())
             };
             if path == "" {
-                return Err(format!("line {}: write include PATH", n));
+                return Err(line_err(depth, n, String::from("write include PATH")));
             }
             let p = path_in(dir, &path);
             let sub = match std::fs::read_to_string(&p) {
                 Ok(t) => t,
-                Err(_) => return Err(format!("line {}: can't read `{}`", n, p)),
+                Err(_) => return Err(line_err(depth, n, format!("can't read `{}`", p))),
             };
             let pad = &raw[..raw.len() - body.len()];
             let mut shifted = String::new();
@@ -448,12 +459,13 @@ fn lines(s: &mut Scene, open: &mut Vec<usize>, src: &str, dir: &str, depth: u32)
                 None => String::new(),
             };
             if let Err(e) = lines(s, open, &shifted, &subdir, depth + 1) {
+                // `e` is `line N` from inside this file, with none of that line's text.
                 return Err(format!("{} (in {})", e, p));
             }
             continue;
         }
         if let Err(e) = line(s, open, raw, dir) {
-            return Err(format!("line {}: {}", n, e));
+            return Err(line_err(depth, n, e));
         }
     }
     Ok(())
