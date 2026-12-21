@@ -1279,6 +1279,8 @@ fn warn(s: &Scene, i: usize, in_repeat: bool, top: bool, out: &mut Vec<String>) 
     let n = &s.nodes[i];
     if !n.moves(FROM) && !n.moves(TO) && n.base[FROM] >= n.base[TO] {
         out.push(format!("{}: never shown: it starts at {} s and ends at {} s", n.at, num::show(n.base[FROM]), num::show(n.base[TO])));
+    } else if !in_repeat && !n.moves(TO) && n.base[TO] <= 0.0 {
+        out.push(format!("{}: never shown: it ends at {} s, at or before the start of the video", n.at, num::show(n.base[TO])));
     } else if !in_repeat && !n.moves(FROM) && n.base[FROM] >= s.duration {
         out.push(format!("{}: never shown: it starts at {} s, after the video ends ({} s)", n.at, num::show(n.base[FROM]), num::show(s.duration)));
     }
@@ -1306,7 +1308,10 @@ fn warn(s: &Scene, i: usize, in_repeat: bool, top: bool, out: &mut Vec<String>) 
     if n.kind == TEXT {
         let font = &s.fonts[n.font];
         let mut chars = n.text.replace("{}", "");
-        if n.text.contains("{}") {
+        if n.text.contains("{}") && !n.moves(VALUE) && !n.moves(DECIMALS) {
+            // A static counter needs only the glyphs its rendered value uses.
+            chars.push_str(&num::fixed(n.base[VALUE], num::cell(n.base[DECIMALS], 6)));
+        } else if n.text.contains("{}") {
             chars.push_str("0123456789");
             // A '.' if `decimals` is ever 1 or more; a '-' if `value` is ever set below 0
             // (a track replaces the base value, so then only its keys count).

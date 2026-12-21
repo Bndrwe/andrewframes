@@ -216,6 +216,15 @@ has "warns: sfx starts after the end" 'line 4: sfx boom at 3 s starts after' "$a
 printf 'video 640x360 fps=30 duration=1\nsfx boom at=0.9 len=0.5\nsfx boom at=0.1\n' > "$t/tails.af"
 has "warns: explicit sound length" 'line 2: sfx boom runs to 1.4 s' "$af" check "$t/tails.af"
 has "warns: default sound length" 'line 3: sfx boom runs to 1.7 s' "$af" check "$t/tails.af"
+printf 'video 64x64 fps=1 duration=1\nrect from=-2 to=-1\nrect from=-1 to=0\n' > "$t/early.af"
+has "warns: entirely before the video" 'line 2: never shown: it ends at -1 s' "$af" check "$t/early.af"
+has "warns: end excludes frame zero" 'line 3: never shown: it ends at 0 s' "$af" check "$t/early.af"
+# A number font need not contain digits the counter never uses.
+if command -v pyftsubset >/dev/null 2>&1; then
+  pyftsubset "$F" --text=1 --output-file="$t/one.ttf"
+  printf 'video 640x360 fps=1 duration=1\nfont b=one.ttf\ntext "{}" font=b value=1 size=40 x=320 y=180\n' > "$t/one.af"
+  has "static counter needs only the displayed digit" '"warnings":[]' "$af" check "$t/one.af"
+fi
 # decimals renders exactly the text it stands for.
 same() { # name, text with {} and options, the plain text it must equal
   printf 'video 160x64 fps=1 duration=1 gray\nfont b=%s\ntext "%s" font=b size=30 x=80 y=32 %s\n' "$F" "{}" "$2" > "$t/d1.af"
@@ -241,6 +250,15 @@ printf 'video 64x64 fps=1 duration=1\npoly "0,0 10,0"\n' > "$t/badpoly.af"
 has "poly needs 3 corners" 'line 2: poly needs' "$af" check "$t/badpoly.af"
 has "sheet range" '"from":1,"to":2' "$af" sheet "$L" "$t/range.png" 6 1 2
 has "sheet range checked" 'FROM < TO' "$af" sheet "$L" "$t/range.png" 6 2 1
+# One tile per sheet. Only the second half contains the white rectangle.
+printf 'video 64x64 fps=10 duration=2 gray bg=0\nrect x=32 y=32 w=56 h=56 fill=1 from=1\n' > "$t/beat.af"
+for start in 0 1; do
+  "$af" sheet "$t/beat.af" "$t/beat-$start.png" 1 "$start" "$((start + 1))" >/dev/null
+done
+beat_pixel() { ffmpeg -v error -i "$1" -vf 'crop=1:1:36:36,format=gray' -f rawvideo - | od -An -tu1 | tr -d ' '; }
+dark=$(beat_pixel "$t/beat-0.png")
+light=$(beat_pixel "$t/beat-1.png")
+[ "${dark:-255}" -lt 30 ] && [ "${light:-0}" -gt 200 ] && ok "sheet samples the requested beat" || no "wrong beat ($dark, $light)"
 
 # Render a short scene to MP4.
 cat > "$t/short.af" <<AF
