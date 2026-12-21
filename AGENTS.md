@@ -116,7 +116,7 @@ On text, `stagger=0.03 rise=40` brings letters in one by one, each rising 40 px 
 | `pluck` | decaying tone and its octave | `f` (880), `len` (0.9) |
 | `whoosh` | swelling filtered noise; `f=-1` plays it backwards | `len` (0.6) |
 | `rise` | sweep up three octaves under growing noise | `f` (120), `len` (1.2) |
-| `typing` | ticks every `len` seconds from `at` to `to` (default: the end; a `to` at or before `at` gives no ticks) | `len` (0.055), `to` |
+| `typing` | ticks every `len` seconds from `at` to `to` (defaults to the end). A `to` at or before `at` gives no ticks. Each effect supports up to 100,000 ticks within the film. | `len` (0.055), `to` |
 | `bed` | a low fifth from `at` to `to` (default: the end), fading in and out | `f` (55) |
 
 `gain` scales each. The mix is only turned down if it would clip.

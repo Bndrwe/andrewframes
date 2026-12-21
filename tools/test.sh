@@ -159,6 +159,12 @@ typing "typing without to ticks to the end" "at=0.6" ticks
 typing "typing with to before at is silent" "at=0.6 to=0.2" silent
 typing "typing with to equal to at is silent" "at=0.6 to=0.6" silent
 typing "typing with a negative to is silent" "at=0.6 to=-1" silent
+printf 'sfx typing\nvideo 64x64 fps=1 duration=6000\n' > "$t/limit.af"
+has "typing limit with a late header" 'typing exceeds 100000 ticks' "$af" check "$t/limit.af"
+printf 'video 64x64 fps=1 duration=1\nsfx typing len=0.000005\n' > "$t/limit.af"
+has "typing limit on a short film" 'typing exceeds 100000 ticks' "$af" check "$t/limit.af"
+printf 'video 64x64 fps=1 duration=13000\nsfx typing len=0.125 to=12500\n' > "$t/limit.af"
+has "exactly 100000 ticks allowed" '"ok":true' "$af" check "$t/limit.af"
 
 # Round 2: warnings, decimals, poly, sheet ranges.
 printf 'video 640x360 fps=30 duration=2\nfont b=%s\ncircle x=10 r=4 from=3\ntext "Wide enough to leave the frame" font=b size=200 x=320 y=180\n  opacity 0:0 5:1\n' "$F" > "$t/warn.af"

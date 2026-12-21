@@ -171,6 +171,14 @@ pub struct Sfx {
     pub to: f64,
 }
 
+pub const MAX_TYPING_TICKS: u32 = 100000;
+
+impl Sfx {
+    pub fn typing_step(&self) -> f64 {
+        if self.len > 0.0 { self.len } else { 0.055 }
+    }
+}
+
 pub const SOUNDS: [&str; 8] = ["boom", "hit", "tick", "pluck", "whoosh", "rise", "typing", "bed"];
 
 #[derive(Drop)]
@@ -352,6 +360,18 @@ pub fn parse(src: &str, dir: &str) -> Result<Scene, String> {
     };
     let mut open: Vec<usize> = Vec::new();
     lines(&mut s, &mut open, src, dir, 0, "")?;
+    // Only now is the duration known: an sfx can precede the video header.
+    let mut k = 0;
+    while k < s.sfx.len() {
+        let x = s.sfx[k];
+        if x.kind == 6 {
+            let limit = x.at + x.typing_step() * fd(MAX_TYPING_TICKS as usize);
+            if s.duration > limit && (x.to < 0.0 || x.to > limit) {
+                return Err(format!("sfx {}: typing exceeds {} ticks, increase len or shorten the interval", k + 1, MAX_TYPING_TICKS));
+            }
+        }
+        k += 1;
+    }
     let mut i = 0;
     while i < s.nodes.len() {
         if s.nodes[i].base[TO] >= 1.0e9 {
