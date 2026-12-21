@@ -147,18 +147,22 @@ for align in left right; do
 done
 
 silent() { tail -c +45 "$1" | tr -d '\000' | wc -c | tr -d ' '; }
-typing() { # name, sfx options, "ticks" or "silent"
-  printf 'video 64x64 fps=1 duration=1\nsfx typing %s\n' "$2" > "$t/type.af"
+sound_check() { # name, sfx options, "ticks" or "silent", optional sound kind
+  printf 'video 64x64 fps=1 duration=1\nsfx %s %s\n' "${4:-typing}" "$2" > "$t/type.af"
   rm -f "$t/type.wav"; "$af" sound "$t/type.af" "$t/type.wav" >/dev/null 2>&1
   if [ ! -f "$t/type.wav" ]; then no "$1: no wav"; return; fi
   n=$(silent "$t/type.wav")
   if [ "$3" = ticks ]; then [ "$n" -gt 0 ] && ok "$1" || no "$1"; else [ "$n" = 0 ] && ok "$1" || no "$1 ($n nonzero bytes)"; fi
 }
-typing "typing ticks between at and to" "at=0.2 to=0.6" ticks
-typing "typing without to ticks to the end" "at=0.6" ticks
-typing "typing with to before at is silent" "at=0.6 to=0.2" silent
-typing "typing with to equal to at is silent" "at=0.6 to=0.6" silent
-typing "typing with a negative to is silent" "at=0.6 to=-1" silent
+sound_check "typing ticks between at and to" "at=0.2 to=0.6" ticks
+sound_check "typing without to ticks to the end" "at=0.6" ticks
+sound_check "typing with to before at is silent" "at=0.6 to=0.2" silent
+sound_check "typing with to equal to at is silent" "at=0.6 to=0.6" silent
+sound_check "typing with a negative to is silent" "at=0.6 to=-1" silent
+sound_check "typing skips ticks before the film" "at=-6000" ticks
+sound_check "typing keeps the phase of a negative start" "at=-0.25 len=0.5 to=0.2" silent
+sound_check "bed without to can start before the film" "at=-2" ticks bed
+sound_check "bed ending before the film is silent" "at=-2 to=-1" silent bed
 printf 'sfx typing\nvideo 64x64 fps=1 duration=6000\n' > "$t/limit.af"
 has "typing limit with a late header" 'typing exceeds 100000 ticks' "$af" check "$t/limit.af"
 printf 'video 64x64 fps=1 duration=1\nsfx typing len=0.000005\n' > "$t/limit.af"
