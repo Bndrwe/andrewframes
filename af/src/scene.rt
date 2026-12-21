@@ -202,6 +202,18 @@ impl Sfx {
             return self.at;
         }
         let step = self.typing_step();
+        // Use a common decimal unit when both inputs round-trip as integers.
+        // Computing the remainder before division keeps distant starts from
+        // shifting the phase, including at an exclusive endpoint.
+        let mut unit = 1.0;
+        while unit <= 1.0e15 && -self.at * unit <= 1.0e15 && step * unit <= 1.0e15 {
+            let a = num::int(-self.at * unit);
+            let b = num::int(step * unit);
+            if b > 0 && num::di(a) / unit == -self.at && num::di(b) / unit == step {
+                return num::di((b - a % b) % b) / unit;
+            }
+            unit = unit * 10.0;
+        }
         let before = -self.at / step;
         let skipped = tick_boundary(before, before);
         let phase = num::ceil(skipped) - skipped;
@@ -215,23 +227,6 @@ impl Sfx {
         let span = end - start;
         let step = self.typing_step();
         if span <= 0.0 { return 0.0; }
-        if self.at < 0.0 && start > 0.0 && span < 0.5 * step && span <= 1.0e-15 * (end + step) {
-            // At a near tie, recover the phase in common decimal units when
-            // both inputs round-trip. Only the calculated start can have
-            // drifted. Keep the exclusive endpoint at its full precision.
-            let mut unit = 1.0;
-            while unit <= 1.0e15 && -self.at * unit <= 1.0e15 && step * unit <= 1.0e15 {
-                let a = num::int(-self.at * unit);
-                let b = num::int(step * unit);
-                if b > 0 && num::di(a) / unit == -self.at && num::di(b) / unit == step {
-                    let first = num::di((b - a % b) % b) / unit;
-                    return if first < end { 1.0 } else { 0.0 };
-                }
-                unit = unit * 10.0;
-            }
-        }
-        // Subsequent ticks use the same boundary as a sequence starting
-        // at the equivalent nonnegative time.
         num::ceil(tick_boundary(span / step, end / step))
     }
 }
@@ -765,17 +760,22 @@ fn element(s: &mut Scene, open: &mut Vec<usize>, t: &Vec<String>, kind: usize, i
         if t.len() < 2 {
             return Err(String::from(usage));
         }
-        let spaced = t[1].replace(",", " ");
+        let spaced = t[1].replace("\t", " ").replace("\n", " ");
         let parts: Vec<&str> = spaced.split(" ").collect();
         let mut pts: Vec<f32> = Vec::new();
         let mut k = 0;
         while k < parts.len() {
             if parts[k] != "" {
-                pts.push(narrow(num(parts[k], "a poly corner")?));
+                let xy: Vec<&str> = parts[k].split(",").collect();
+                if xy.len() != 2 || xy[0] == "" || xy[1] == "" {
+                    return Err(String::from(usage));
+                }
+                pts.push(narrow(num(xy[0], "a poly corner")?));
+                pts.push(narrow(num(xy[1], "a poly corner")?));
             }
             k += 1;
         }
-        if pts.len() < 6 || pts.len() % 2 != 0 {
+        if pts.len() < 6 {
             return Err(String::from(usage));
         }
         let (mut x0, mut y0, mut x1, mut y1) = (pts[0], pts[1], pts[0], pts[1]);

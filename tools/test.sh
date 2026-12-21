@@ -166,6 +166,8 @@ sound_check "typing skips ticks before the film" "at=-6000" ticks
 sound_check "typing keeps the phase of a negative start" "at=-0.25 len=0.5 to=0.2" silent
 sound_check "typing skips a pre-roll tick at the excluded end" "at=-1.1 len=0.3 to=0.1" silent
 sound_check "typing includes a pre-roll tick before the end" "at=-1.1 len=0.3 to=0.11" ticks
+sound_check "distant decimal pre-roll excludes the endpoint" "at=-100.1 len=0.3 to=0.1" silent
+sound_check "distant decimal pre-roll includes the next tick" "at=-100.1 len=0.3 to=0.11" ticks
 sound_check "bed without to can start before the film" "at=-2" ticks bed
 sound_check "bed ending before the film is silent" "at=-2 to=-1" silent bed
 printf 'sfx typing\nvideo 64x64 fps=1 duration=6000\n' > "$t/limit.af"
@@ -281,6 +283,10 @@ printf 'video 640x360 fps=30 duration=1\nfont b=%s\ntext "{}x" font=b value=1.77
 has "decimals and poly" '"ok":true' "$af" still "$t/r2.af" 0.5 "$t/r2.png"
 printf 'video 64x64 fps=1 duration=1\npoly "0,0 10,0"\n' > "$t/badpoly.af"
 has "poly needs 3 corners" 'line 2: poly needs' "$af" check "$t/badpoly.af"
+for corners in "0,0 40 0,40,20" "0,0 40,0 0,40,20,10" "0,0 40,0 ,40" "0,0 40,0 0,40,"; do
+  printf 'video 64x64 fps=1 duration=1\npoly "%s"\n' "$corners" > "$t/badpoly.af"
+  has "rejects malformed corners: $corners" 'line 2: poly needs' "$af" check "$t/badpoly.af"
+done
 has "sheet range" '"from":1,"to":2' "$af" sheet "$L" "$t/range.png" 6 1 2
 has "sheet keeps sub-millisecond times" '"from":0.0001,"to":0.0004' "$af" sheet "$L" "$t/range.png" 2 0.0001 0.0004
 has "sheet writes JSON numbers" '"from":0.5,"to":1.0e0' "$af" sheet "$L" "$t/range.png" 2 +.5 001.e0
