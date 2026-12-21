@@ -353,6 +353,8 @@ fn rect_ring(p: &mut Path, x: f32, y: f32, w: f32, h: f32, r: f32, rev: bool) {
 pub struct Canvas {
     pub w: usize,
     pub h: usize,
+    /// The frame. Code that writes it directly must call `touch_all` after (as
+    /// motion blur in main.rt does): `clear` re-blanks only the `dirty` box.
     pub px: Vec<f32>,
     acc: Vec<f32>,
     polys: Vec<Vec<f32>>,
