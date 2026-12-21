@@ -173,11 +173,13 @@ pub struct Sfx {
 
 pub const MAX_TYPING_TICKS: u32 = 100000;
 
-// A decimal time divided by a decimal step may land a few ulps either
-// side of an integer. Snap only this rounding noise before taking ceil.
-fn tick_boundary(ticks: f64) -> f64 {
+// Subtracting nearby decimal timestamps can lose precision before division.
+// Scale the tolerance by the original timestamp in steps. Never round a
+// positive interval down to zero or move a tick by half a step.
+fn tick_boundary(ticks: f64, scale: f64) -> f64 {
     let nearest = num::round(ticks);
-    if num::abs(ticks - nearest) <= 1.0e-15 * ticks { nearest } else { ticks }
+    let error = num::abs(ticks - nearest);
+    if nearest > 0.0 && error < 0.5 && error <= 1.0e-15 * scale { nearest } else { ticks }
 }
 
 impl Sfx {
@@ -192,7 +194,8 @@ impl Sfx {
             return self.at;
         }
         let step = self.typing_step();
-        let skipped = tick_boundary(-self.at / step);
+        let before = -self.at / step;
+        let skipped = tick_boundary(before, before);
         let phase = num::ceil(skipped) - skipped;
         if phase > 0.0 { phase * step } else { 0.0 }
     }
@@ -201,7 +204,8 @@ impl Sfx {
     pub fn typing_count(&self, duration: f64) -> f64 {
         let end = if self.to < 0.0 || self.to > duration { duration } else { self.to };
         let span = end - self.typing_start();
-        if span <= 0.0 { 0.0 } else { num::ceil(tick_boundary(span / self.typing_step())) }
+        let step = self.typing_step();
+        if span <= 0.0 { 0.0 } else { num::ceil(tick_boundary(span / step, end / step)) }
     }
 }
 

@@ -173,6 +173,15 @@ printf 'video 64x64 fps=1 duration=7\nsfx typing len=0.00007\n' > "$t/limit.af"
 has "exactly 100000 decimal ticks allowed" '"ok":true' "$af" check "$t/limit.af"
 printf 'video 64x64 fps=1 duration=7.00007\nsfx typing len=0.00007\n' > "$t/limit.af"
 has "one extra decimal tick rejected" 'typing exceeds 100000 ticks' "$af" check "$t/limit.af"
+printf 'video 64x64 fps=1 duration=9\nsfx typing at=8 to=8.05 len=0.0000005\n' > "$t/limit.af"
+has "100000 decimal ticks from a nonzero start" '"ok":true' "$af" check "$t/limit.af"
+printf 'video 64x64 fps=1 duration=9\nsfx typing at=8 to=8.0500005 len=0.0000005\n' > "$t/limit.af"
+has "extra tick after a nonzero start" 'typing exceeds 100000 ticks' "$af" check "$t/limit.af"
+for end in 8.04 8.05; do
+  printf 'video 64x64 fps=1 duration=9\nsfx typing at=8 to=%s len=0.05\n' "$end" > "$t/type.af"
+  "$af" sound "$t/type.af" "$t/end-$end.wav" >/dev/null
+done
+[ -s "$t/end-8.04.wav" ] && cmp -s "$t/end-8.04.wav" "$t/end-8.05.wav" && ok "typing excludes its decimal endpoint" || no "extra tick at decimal endpoint"
 for start in 0 -0.07; do
   printf 'video 64x64 fps=1 duration=1\nsfx typing at=%s len=0.01\n' "$start" > "$t/type.af"
   "$af" sound "$t/type.af" "$t/start-$start.wav" >/dev/null
