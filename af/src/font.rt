@@ -92,7 +92,11 @@ impl Font {
             while i < groups && i < 100000 {
                 let g = t + 16 + 12 * i;
                 let (first, last) = (self.u32(g), self.u32(g + 4));
-                if cp >= first && cp <= last {
+                // Groups are sorted by their first code point.
+                if cp < first {
+                    break;
+                }
+                if cp <= last {
                     return (self.u32(g + 8) + (cp - first)) & 65535;
                 }
                 i += 1;
