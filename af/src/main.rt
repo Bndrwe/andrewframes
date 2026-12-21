@@ -33,15 +33,27 @@ const HELP: &str = "af: motion graphics from a text file, drawn natively.
   An MP4:  af render s.af | sh -c \"$(af ffmpeg s.af out.mp4)\"
   The scene format is in AGENTS.md.";
 
+/// A JSON string. Control characters are escaped, so a path or error with a
+/// tab in it still parses.
 fn json(s: &str) -> String {
+    let digits = b"0123456789abcdef";
     let mut o = String::from("\"");
     for ch in s.chars() {
+        let cp = ch as u32;
         if ch == '"' {
             o.push_str("\\\"");
         } else if ch == '\\' {
             o.push_str("\\\\");
         } else if ch == '\n' {
             o.push_str("\\n");
+        } else if ch == '\t' {
+            o.push_str("\\t");
+        } else if cp == 13 {
+            o.push_str("\\r");
+        } else if cp < 32 {
+            o.push_str("\\u00");
+            o.push(digits[(cp / 16) as usize] as char);
+            o.push(digits[(cp % 16) as usize] as char);
         } else {
             o.push(ch);
         }
@@ -513,8 +525,10 @@ fn run(args: &Vec<String>) -> Result<(), String> {
         let mut c = Canvas::new(s.width, s.height);
         let mut acc: Vec<f32> = Vec::new();
         let mut bytes: Vec<u8> = Vec::new();
-        frame(&s, &mut c, &mut acc, frame_at(&s, t), false);
-        c.bytes(&mut bytes, if s.gray { 1 } else { 3 }, s.grain, 0);
+        // The same frame index as `render` uses, so grain and dither match the film.
+        let index = frame_at(&s, t);
+        frame(&s, &mut c, &mut acc, index, false);
+        c.bytes(&mut bytes, if s.gray { 1 } else { 3 }, s.grain, index);
         write(&path, &png::encode(s.width, s.height, if s.gray { 1 } else { 3 }, &bytes))?;
         say(&format!("{{\"ok\":true,\"file\":{},\"seconds\":{}}}", json(&path), num::show(t)));
     } else if cmd == "sheet" {

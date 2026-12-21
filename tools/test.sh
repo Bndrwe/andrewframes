@@ -4,7 +4,11 @@
 # Prints one line per check and exits non-zero if any fails.
 set -u
 root=$(cd "$(dirname "$0")/.." && pwd)
-af=${1:-$root/build/af}
+af=${1:-}
+if [ -z "$af" ]; then
+  af=$root/build/af
+  [ -x "$af" ] || af=$root/build/af-o3
+fi
 case $af in /*) ;; *) af=$(pwd)/$af ;; esac
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
@@ -36,6 +40,36 @@ printf 'video 640x360 fps=30 duration=1\ncircle x=10 r=oops\n' > "$t/bad.af"
 has "error names line" "'$af' check '$t/bad.af'" 'line 2'
 printf 'video 640x360 fps=30 duration=1\nclip a.mp4 speed=900\n' > "$t/bad2.af"
 has "clip speed checked" "'$af' check '$t/bad2.af'" 'line 2'
+
+# Every example parses (check does not open clips).
+for ex in "$root"/examples/*.af; do
+  has "check examples/${ex##*/}" "'$af' check '$ex'" '"ok":true'
+done
+
+# Scene format details.
+F=$root/assets/fonts/InterDisplay-Bold.ttf
+printf 'circle x=10 y=10 r=4\n' > "$t/sub.af"
+mkdir -p "$t/my parts" && cp "$t/sub.af" "$t/my parts/sub.af"
+printf 'video 64x64 fps=1 duration=1\ninclude sub.af # a comment\ninclude "my parts/sub.af"\n' > "$t/inc.af"
+has "include with comment and quotes" "'$af' check '$t/inc.af'" '"elements":2'
+printf 'video 640x360 fps=30 duration=1\nfont b=%s\ntext "{}" font=b align=right align=num value=42\n' "$F" > "$t/num.af"
+has "align=num" "'$af' check '$t/num.af'" '"ok":true'
+printf 'video 640x360 fps=30 duration=1\nfont b=%s\ntext "one\\ntwo" font=b size=60 x=320 y=180\n' "$F" > "$t/lines.af"
+has "multi-line text" "'$af' still '$t/lines.af' 0.5 '$t/lines.png'" '"ok":true'
+printf 'video 64x64 fps=29.97 duration=1\n' > "$t/fps.af"
+has "fps must be whole" "'$af' check '$t/fps.af'" 'whole number'
+printf 'group x=0\n  circle x=10 y=10 r=4\nvideo 640x360 fps=30 duration=1\n' > "$t/late.af"
+has "group above video" "'$af' check '$t/late.af'" '"ok":true'
+printf 'video 64x64 fps=1 duration=1\r\ncircle x=10 r=4\r\n' > "$t/crlf.af"
+has "CRLF scene" "'$af' check '$t/crlf.af'" '"ok":true'
+printf 'video 64x64 fps=1 duration=1\ncircle "a\tb"\n' > "$t/tab.af"
+tab=$(printf '\t')
+out=$("$af" check "$t/tab.af" 2>&1)
+case $out in
+  *"$tab"*) no "json escapes control chars: $out" ;;
+  *'"ok":false'*) ok "json escapes control chars" ;;
+  *) no "json escapes control chars: $out" ;;
+esac
 
 # Render a short scene to MP4.
 cat > "$t/short.af" <<AF

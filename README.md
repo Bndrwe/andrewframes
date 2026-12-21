@@ -68,7 +68,7 @@ clip a.mp4 at=0 from=1 to=4.5 fade=0.5
 clip b.mp4 at=3 from=0 to=6 speed=2 fade=0.5 volume=0.5
 ```
 
-[`examples/edit.af`](examples/edit.af) is a full edit. Details in [AGENTS.md](AGENTS.md#editing-footage).
+[`examples/edit.af`](examples/edit.af) is a full edit. `examples/` also has a title card, a counter and a logo sting to start from. Details in [AGENTS.md](AGENTS.md#editing-footage).
 
 ## Harness
 
@@ -99,7 +99,7 @@ af/src/       the renderer, all Rattle
 launch/       the launch film (launch.af) and its voiceover
 bench/        the benchmark scene in both formats and run.sh
 assets/fonts/ Inter Display (SIL OFL)
-examples/     edit.af, an edit of two clips with graphics
+examples/     edit.af (two clips with graphics), title.af, counter.af, sting.af
 skills/       the agent skill
 tools/        build.sh (stage0), build-o3.sh (optimizing compiler), test.sh
 ```

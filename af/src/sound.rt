@@ -135,11 +135,12 @@ pub fn render(s: &Scene) -> Vec<i16> {
         let x = s.sfx[k];
         let salt = hash(k as u32 + 1);
         if x.kind == 6 {
-            // typing: ticks every `len` seconds from `at` to `to`.
+            // typing: ticks every `len` seconds from `at` to `to` (default: the end).
             let step = len_or(&x, 0.055);
+            let end = if x.to > x.at { x.to } else { s.duration };
             let mut t = x.at;
             let mut i = 0u32;
-            while t < x.to && i < 100000 {
+            while t < end && i < 100000 {
                 let jitter = noise(i as usize, salt) * 0.01;
                 let tick = Sfx { kind: 2, at: 0.0, gain: x.gain * (0.7 + 0.2 * noise(i as usize, salt ^ 1)), f: 0.0, len: 0.0, to: 0.0 };
                 voice(&mut out, &tick, t + jitter, hash(salt ^ i));

@@ -10,6 +10,9 @@ pub struct Font {
     data: Vec<u8>,
     pub upem: f32,
     pub cap: f32,
+    /// The widest advance of the digits 0-9, in font units: the cell that
+    /// `align=num` gives every digit so counters don't jitter.
+    pub digit: f32,
     long_loca: bool,
     glyphs: u32,
     metrics: u32,
@@ -37,7 +40,7 @@ impl Font {
 
     /// Reads a font file. Gives an error for anything but TrueType outlines.
     pub fn parse(data: Vec<u8>) -> Result<Font, String> {
-        let mut f = Font { data, upem: 1000.0, cap: 700.0, long_loca: false, glyphs: 0, metrics: 0, loca: 0, glyf: 0, hmtx: 0, cmap: 0, format: 0 };
+        let mut f = Font { data, upem: 1000.0, cap: 700.0, digit: 0.0, long_loca: false, glyphs: 0, metrics: 0, loca: 0, glyf: 0, hmtx: 0, cmap: 0, format: 0 };
         let (mut head, mut maxp, mut hhea, mut os2, mut cmap) = (0, 0, 0, 0, 0);
         let tables = f.u16(4) as usize;
         let mut i = 0;
@@ -80,6 +83,12 @@ impl Font {
         f.long_loca = f.u16(head + 50) != 0;
         f.glyphs = f.u16(maxp + 4);
         f.metrics = f.u16(hhea + 34);
+        for ch in "0123456789".chars() {
+            let adv = f.advance(f.glyph(ch));
+            if adv > f.digit {
+                f.digit = adv;
+            }
+        }
         Ok(f)
     }
 
@@ -269,16 +278,27 @@ impl Font {
     }
 
     /// Glyph ids and pen positions for a line of `size` px text, and its width.
-    /// `tracking` is extra space per letter, in em.
-    pub fn layout(&self, s: &String, size: f32, tracking: f32) -> (Vec<u32>, Vec<f32>, f32) {
+    /// `tracking` is extra space per letter, in em. Control characters (tabs,
+    /// line breaks) are skipped rather than drawn as missing-glyph boxes.
+    /// With `tabular`, every digit takes the same width, centered in it.
+    pub fn layout(&self, s: &str, size: f32, tracking: f32, tabular: bool) -> (Vec<u32>, Vec<f32>, f32) {
         let k = size / self.upem;
         let (mut ids, mut xs) = (Vec::new(), Vec::new());
         let mut x = 0.0f32;
         for ch in s.chars() {
+            let cp = ch as u32;
+            if cp < 32 {
+                continue;
+            }
             let id = self.glyph(ch);
             ids.push(id);
-            xs.push(x);
-            x += self.advance(id) * k + tracking * size;
+            if tabular && cp >= 48 && cp <= 57 {
+                xs.push(x + (self.digit - self.advance(id)) * k / 2.0);
+                x += self.digit * k + tracking * size;
+            } else {
+                xs.push(x);
+                x += self.advance(id) * k + tracking * size;
+            }
         }
         let w = if ids.len() == 0 { 0.0 } else { x - tracking * size };
         (ids, xs, w)

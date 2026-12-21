@@ -67,6 +67,9 @@ const REPEAT: usize = 6;
 const BURST: usize = 7;
 const RAYS: usize = 8;
 
+/// A default that depends on the `video` line, resolved after parsing.
+const UNSET: f64 = 1.0e15;
+
 fn defaults() -> Vec<f64> {
     let mut d = vec![0.0; COUNT];
     d[W] = 100.0;
@@ -114,6 +117,8 @@ pub struct Node {
     /// Radial?, from, to, angle or radius, cx, cy.
     grad: Option<(bool, Color, Color, f32, f32, f32)>,
     lease: Ease,
+    /// `align=num`: digits share one width so counters don't jitter.
+    tabular: bool,
     children: Vec<usize>,
 }
 
@@ -276,7 +281,8 @@ fn tokens(line: &str) -> Result<Vec<String>, String> {
             had = true;
         } else if ch == '#' && !had && cur.len() == 0 {
             break;
-        } else if ch == ' ' || ch == '\t' {
+        } else if ch == ' ' || ch == '\t' || (ch as u32) == 13 {
+            // A carriage return counts as space, so files saved with CRLF parse.
             if had || cur.len() > 0 {
                 out.push(std::mem::replace(&mut cur, String::new()));
             }
@@ -330,6 +336,12 @@ pub fn parse(src: &str, dir: &str) -> Result<Scene, String> {
         if s.nodes[i].base[TO] >= 1.0e9 {
             s.nodes[i].base[TO] = s.duration;
         }
+        if s.nodes[i].base[PX] == UNSET {
+            s.nodes[i].base[PX] = fd(s.width) / 2.0;
+        }
+        if s.nodes[i].base[PY] == UNSET {
+            s.nodes[i].base[PY] = fd(s.height) / 2.0;
+        }
         i += 1;
     }
     Ok(s)
@@ -340,11 +352,20 @@ fn lines(s: &mut Scene, open: &mut Vec<usize>, src: &str, dir: &str, depth: u32)
     for raw in src.lines() {
         n += 1;
         let body = raw.trim_start();
-        if let Some(rest) = body.strip_prefix("include ") {
+        if body.starts_with("include ") || body.starts_with("include\t") {
             if depth > 8 {
                 return Err(format!("line {}: includes nest too deeply", n));
             }
-            let p = path_in(dir, rest.trim());
+            // Tokenized like any line: a trailing # comment is dropped and a
+            // "quoted path" may hold spaces.
+            let t = match tokens(raw) {
+                Ok(t) => t,
+                Err(e) => return Err(format!("line {}: {}", n, e)),
+            };
+            if t.len() != 2 {
+                return Err(format!("line {}: write include PATH, quoted if it has spaces", n));
+            }
+            let p = path_in(dir, &t[1]);
             let sub = match std::fs::read_to_string(&p) {
                 Ok(t) => t,
                 Err(_) => return Err(format!("line {}: can't read `{}`", n, p)),
@@ -508,10 +529,12 @@ fn video(s: &mut Scene, t: &Vec<String>) -> Result<(), String> {
             None => return Err(format!("video: expected WxH, gray or key=value, got `{}`", a)),
         };
         if k == "fps" {
-            s.fps = num::cell(num(v, "fps")?, 240) as u32;
-            if s.fps == 0 {
-                s.fps = 1;
+            let f = num(v, "fps")?;
+            let whole = num::cell(f, 240);
+            if whole == 0 || fd(whole) != f {
+                return Err(format!("fps is a whole number from 1 to 240, got `{}`", v));
             }
+            s.fps = whole as u32;
         } else if k == "duration" {
             s.duration = ease::clamp(num(v, "duration")?, 0.0, 36000.0);
         } else if k == "motionblur" {
@@ -590,11 +613,14 @@ fn element(s: &mut Scene, open: &mut Vec<usize>, t: &Vec<String>, kind: usize, i
         color: None,
         grad: None,
         lease: SNAP,
+        tabular: false,
         children: Vec::new(),
     };
     if kind == GROUP {
-        n.base[PX] = fd(s.width) / 2.0;
-        n.base[PY] = fd(s.height) / 2.0;
+        // The video's center, filled in once the whole file is read, so a
+        // group works even above the `video` line (as in an included file).
+        n.base[PX] = UNSET;
+        n.base[PY] = UNSET;
     }
     if kind == BURST || kind == RAYS {
         n.base[N] = if kind == BURST { 40.0 } else { 72.0 };
@@ -626,6 +652,8 @@ fn element(s: &mut Scene, open: &mut Vec<usize>, t: &Vec<String>, kind: usize, i
                 return Err(format!("no font named `{}`", v));
             }
             n.font = f;
+        } else if k == "align" && v == "num" {
+            n.tabular = true;
         } else if k == "align" && (v == "left" || v == "center" || v == "right") {
             n.base[ALIGN] = if v == "left" { 0.0 } else if v == "center" { 0.5 } else { 1.0 };
         } else if k == "grad" {
@@ -750,8 +778,7 @@ impl Node {
     }
 }
 
-/// Draws the scene at `t` seconds.
-/// Draws the scene at `t`. Over footage (`see_through`) the background stays
+/// Draws the scene at `t` seconds. Over footage (`see_through`) the background stays
 /// transparent and the vignette is left to the footage.
 pub fn draw(s: &Scene, c: &mut Canvas, t: f64, see_through: bool) {
     c.clear(s.bg, if see_through { 0.0 } else { 1.0 });
@@ -828,8 +855,10 @@ fn node(s: &Scene, c: &mut Canvas, i: usize, w: When) {
     } else if n.kind == LINE {
         let d = clampf(n.f(DRAW, w), 0.0, 1.0);
         if d > 0.0 {
-            let (ex, ey) = ((n.f(X2, w) - x) * d, (n.f(Y2, w) - y) * d);
-            c.fill(&Path::line(0.0, 0.0, ex, ey, n.f(WIDTH, w)), paint(n, w, 100.0, 100.0));
+            let (fx, fy, lw) = (n.f(X2, w) - x, n.f(Y2, w) - y, n.f(WIDTH, w));
+            // A gradient spans the whole line, so `draw` uncovers it rather than squeezing it.
+            let (gw, gh) = (if absf(fx) > lw { absf(fx) } else { lw }, if absf(fy) > lw { absf(fy) } else { lw });
+            c.fill(&Path::line(0.0, 0.0, fx * d, fy * d, lw), paint_at(n, w, gw, gh, fx / 2.0, fy / 2.0));
         }
     } else if n.kind == TEXT {
         mask = text(s, c, n, w, reveal);
@@ -870,6 +899,15 @@ fn paint(n: &Node, w: When, bw: f32, bh: f32) -> Paint {
     }
 }
 
+/// `paint` for a box centered on (ox, oy) instead of the element's origin.
+fn paint_at(n: &Node, w: When, bw: f32, bh: f32, ox: f32, oy: f32) -> Paint {
+    let p = paint(n, w, bw, bh);
+    match p {
+        Paint::Linear(x0, y0, x1, y1, a, b) => Paint::Linear(x0 + ox, y0 + oy, x1 + ox, y1 + oy, a, b),
+        _ => p,
+    }
+}
+
 /// The element's own color, scaled by `k`.
 fn tint(n: &Node, w: When, k: f32) -> Paint {
     let c = match n.color {
@@ -879,7 +917,9 @@ fn tint(n: &Node, w: When, k: f32) -> Paint {
     Paint::Solid(Color { r: c.r * k, g: c.g * k, b: c.b * k })
 }
 
-/// Draws text centered on its cap height. Gives the path that `reveal` masks with.
+/// Draws text centered on its cap height; lines split by \n stack 1.2 sizes
+/// apart, each aligned on its own, the block centered on y. Gives the path
+/// that `reveal` masks with.
 fn text(s: &Scene, c: &mut Canvas, n: &Node, w: When, reveal: f32) -> Path {
     let font = &s.fonts[n.font];
     let size = n.f(SIZE, w);
@@ -890,13 +930,55 @@ fn text(s: &Scene, c: &mut Canvas, n: &Node, w: When, reveal: f32) -> Path {
     } else {
         n.text.clone()
     };
-    let (ids, xs, width) = font.layout(&shown, size, n.f(TRACKING, w));
-    let x0 = -width * n.f(ALIGN, w);
+    let (tracking, align) = (n.f(TRACKING, w), n.f(ALIGN, w));
+    let pitch = size * 1.2;
+    // Every glyph's x, and with more than one line its line's y offset. One
+    // line (the common case) reuses layout's own vector and leaves gy empty.
+    let mut rows = 1;
+    let mut ids: Vec<u32> = Vec::new();
+    let mut gx: Vec<f32> = Vec::new();
+    let mut gy: Vec<f32> = Vec::new();
+    let mut widest = 0.0f32;
+    if !shown.contains("\n") {
+        let (lids, lxs, width) = font.layout(&shown, size, tracking, n.tabular);
+        let x0 = -width * align;
+        let mut xs = lxs;
+        let mut i = 0;
+        while i < xs.len() {
+            xs[i] = x0 + xs[i];
+            i += 1;
+        }
+        ids = lids;
+        gx = xs;
+        widest = width;
+    } else {
+        let parts: Vec<&str> = shown.split("\n").collect();
+        rows = parts.len();
+        let top = -0.5 * pitch * fl(rows - 1);
+        let mut row = 0;
+        while row < rows {
+            let (lids, lxs, width) = font.layout(parts[row], size, tracking, n.tabular);
+            let (x0, oy) = (-width * align, top + pitch * fl(row));
+            let mut i = 0;
+            while i < lids.len() {
+                ids.push(lids[i]);
+                gx.push(x0 + lxs[i]);
+                gy.push(oy);
+                i += 1;
+            }
+            if width > widest {
+                widest = width;
+            }
+            row += 1;
+        }
+    }
+    let top = -0.5 * pitch * fl(rows - 1);
+    let x0 = -widest * align;
     let base = font.cap * size / font.upem / 2.0;
     let k = size / font.upem;
     let (stagger, rise, ldur) = (n.val(STAGGER, w), n.f(RISE, w), n.val(LDUR, w));
     let start = if n.val(LSTART, w) < 0.0 { n.val(FROM, w) } else { n.val(LSTART, w) };
-    let fill = paint(n, w, width, size);
+    let fill = paint_at(n, w, widest, size + pitch * fl(rows - 1), x0 + widest / 2.0, 0.0);
     let whole = stagger == 0.0 && rise == 0.0;
     let mut all = Path::new();
     let mut i = 0;
@@ -909,7 +991,8 @@ fn text(s: &Scene, c: &mut Canvas, n: &Node, w: When, reveal: f32) -> Path {
             1.0
         };
         if e > 0.001 {
-            let at = IDENTITY.translate(x0 + xs[i], base + rise * (1.0 - e)).scale(k, -k);
+            let y = if rows == 1 { base } else { base + gy[i] };
+            let at = IDENTITY.translate(gx[i], y + rise * (1.0 - e)).scale(k, -k);
             if whole {
                 font.outline(ids[i], &at, &mut all, 0);
             } else {
@@ -926,7 +1009,7 @@ fn text(s: &Scene, c: &mut Canvas, n: &Node, w: When, reveal: f32) -> Path {
     if whole {
         c.fill(&all, fill);
     }
-    Path::rect(x0 - size, -size * 2.0, (width + 2.0 * size) * reveal, size * 4.0, 0.0)
+    Path::rect(x0 - size, top - size * 2.0, (widest + 2.0 * size) * reveal, size * 4.0 + pitch * fl(rows - 1), 0.0)
 }
 
 /// A uniform number in [0, 1) for particle `i`, draw `j`.
