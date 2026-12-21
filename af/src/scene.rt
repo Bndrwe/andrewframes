@@ -162,6 +162,13 @@ pub struct Sfx {
 
 pub const MAX_TYPING_TICKS: u32 = 100000;
 
+// A decimal time divided by a decimal step may land a few ulps either
+// side of an integer. Snap only this rounding noise before taking ceil.
+fn tick_boundary(ticks: f64) -> f64 {
+    let nearest = num::round(ticks);
+    if num::abs(ticks - nearest) <= 1.0e-15 * ticks { nearest } else { ticks }
+}
+
 impl Sfx {
     pub fn typing_step(&self) -> f64 {
         if self.len > 0.0 { self.len } else { 0.055 }
@@ -174,8 +181,16 @@ impl Sfx {
             return self.at;
         }
         let step = self.typing_step();
-        let start = self.at + num::ceil(-self.at / step) * step;
-        if start > 0.0 && start < step { start } else { 0.0 }
+        let skipped = tick_boundary(-self.at / step);
+        let phase = num::ceil(skipped) - skipped;
+        if phase > 0.0 { phase * step } else { 0.0 }
+    }
+
+    /// Number of ticks in the half-open interval actually rendered.
+    pub fn typing_count(&self, duration: f64) -> f64 {
+        let end = if self.to < 0.0 || self.to > duration { duration } else { self.to };
+        let span = end - self.typing_start();
+        if span <= 0.0 { 0.0 } else { num::ceil(tick_boundary(span / self.typing_step())) }
     }
 }
 
@@ -355,8 +370,7 @@ pub fn parse(src: &str, dir: &str) -> Result<Scene, String> {
     while k < s.sfx.len() {
         let x = s.sfx[k];
         if x.kind == 6 {
-            let limit = x.typing_start() + x.typing_step() * fd(MAX_TYPING_TICKS as usize);
-            if s.duration > limit && (x.to < 0.0 || x.to > limit) {
+            if x.typing_count(s.duration) > fd(MAX_TYPING_TICKS as usize) {
                 return Err(format!("sfx {}: typing exceeds {} ticks, increase len or shorten the interval", k + 1, MAX_TYPING_TICKS));
             }
         }

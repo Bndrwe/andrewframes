@@ -169,6 +169,15 @@ printf 'video 64x64 fps=1 duration=1\nsfx typing len=0.000005\n' > "$t/limit.af"
 has "typing limit on a short film" 'typing exceeds 100000 ticks' "$af" check "$t/limit.af"
 printf 'video 64x64 fps=1 duration=13000\nsfx typing len=0.125 to=12500\n' > "$t/limit.af"
 has "exactly 100000 ticks allowed" '"ok":true' "$af" check "$t/limit.af"
+printf 'video 64x64 fps=1 duration=7\nsfx typing len=0.00007\n' > "$t/limit.af"
+has "exactly 100000 decimal ticks allowed" '"ok":true' "$af" check "$t/limit.af"
+printf 'video 64x64 fps=1 duration=7.00007\nsfx typing len=0.00007\n' > "$t/limit.af"
+has "one extra decimal tick rejected" 'typing exceeds 100000 ticks' "$af" check "$t/limit.af"
+for start in 0 -0.07; do
+  printf 'video 64x64 fps=1 duration=1\nsfx typing at=%s len=0.01\n' "$start" > "$t/type.af"
+  "$af" sound "$t/type.af" "$t/start-$start.wav" >/dev/null
+done
+cmp -s "$t/start-0.wav" "$t/start--0.07.wav" && ok "decimal pre-roll keeps phase" || no "decimal pre-roll shifts ticks"
 
 # Render a short scene to MP4.
 cat > "$t/short.af" <<AF
