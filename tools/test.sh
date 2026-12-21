@@ -100,9 +100,12 @@ frame() { # scene: writes its first frame to $t/f.raw and sets W and bpp
   case $("$af" info "$1") in *'"pix_fmt":"gray"'*) bpp=1 ;; *'"pix_fmt":"rgba"'*) bpp=4 ;; *) bpp=3 ;; esac
   "$af" render "$1" --to 1 2>/dev/null | head -c $((W * H * bpp)) > "$t/f.raw"
 }
+# The bytes of a file, N to a line, as GNU `od -An -v -tu1 -wN` prints them.
+# -w is GNU only, so BSD od (macOS) gets the same rows through awk.
+octets() { od -An -v -tu1 "$2" | awk -v n="$1" '{ for (i = 1; i <= NF; i++) printf "%s%s", $i, (++k % n ? " " : "\n") }'; }
 pix() { od -An -v -tu1 -j $((($2 * W + $1) * bpp)) -N "$bpp" "$t/f.raw" | tr -s ' ' ' '; }
 rows() { # first..last row with any bright pixel, in the gray frame $t/f.raw
-  od -An -v -tu1 -w"$W" "$t/f.raw" | awk '{ for (i = 1; i <= NF; i++) if ($i > 128) { print NR - 1; next } }' | tr '\n' ' '
+  octets "$W" "$t/f.raw" | awk '{ for (i = 1; i <= NF; i++) if ($i > 128) { print NR - 1; next } }' | tr '\n' ' '
 }
 printf 'video 64x64 fps=1 duration=1 gray\nfont b=%s\ntext "one\\ntwo" font=b size=20 x=32 y=32\n' "$F" > "$t/two.af"
 frame "$t/two.af"
@@ -117,7 +120,7 @@ set -- $a $b
 [ "$1" -gt "$2" ] && [ "$4" -gt "$3" ] && ok "line gradient runs end to end (left r,b=$1,$2 right r,b=$3,$4)" || no "line gradient runs end to end (left r,b=$1,$2 right r,b=$3,$4)"
 # The H on either side of a right-aligned counter must stay put as the digits change.
 edges() {
-  od -An -v -tu1 -w1 "$t/f.raw" | awk -v w="$W" '
+  octets 1 "$t/f.raw" | awk -v w="$W" '
     BEGIN { lo=w; hi=-1 }
     $1>128 { x=(NR-1)%w; if(x<lo)lo=x; if(x>hi)hi=x }
     END { print lo,hi }'
@@ -135,7 +138,7 @@ read -r lo hi < "$t/111.edges"
 for align in left right; do
   printf 'video 320x64 fps=1 duration=1\nfont b=%s\ntext "HHHH" font=b size=40 x=160 y=32 align=%s grad=linear,#ff0000,#0000ff,90\n' "$F" "$align" > "$t/gtext.af"
   frame "$t/gtext.af"
-  od -An -v -tu1 -w"$bpp" "$t/f.raw" | awk -v w="$W" -v align="$align" '
+  octets "$bpp" "$t/f.raw" | awk -v w="$W" -v align="$align" '
     BEGIN { lo=w; hi=-1 }
     $1+$3>140 {
       x=(NR-1)%w

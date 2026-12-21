@@ -115,6 +115,17 @@ tools/build.sh /path/to/rattle                                   # writes build/
 
 `tools/build-o3.sh` needs a `rattle` compiler from Rattle's `bootstrap.sh` (stage 2 or later works). It compiles the library and af at O3 the way the bootstrap compiles the compiler, without Bazel, in under 2 minutes.
 
+### On macOS, arm64 Linux, or without Rattle
+
+Rattle targets x86-64 Linux only. On anything else, build the same sources with rustc:
+
+```sh
+tools/build-rustc.sh    # writes build/af in a few seconds; needs only rustc
+tools/test.sh           # all passed
+```
+
+`af/src` is not touched. Plain Rattle is Rust apart from three spellings (a `Drop` derive, Rattle's f32/f64 cast, and `main` returning a `u8`), so the script rewrites those in copies under `build/rustc/` and compiles them at O3 with overflow checks on. Floats are IEEE on both and rustc fuses no multiply-adds, so the frames are the Rattle builds' frames: the 11 figures in `docs/paper/figures` re-render pixel for pixel. On an M3 Pro the benchmark's 240 frames take 1.6 s.
+
 ## The launch film
 
 [Watch it](docs/launch.mp4). `launch/launch.af` is the 30 second launch film, black and white, made entirely with af, sound effects included. The voiceover is [Caramel-2](https://cloudy.so/caramel), lines in `launch/voice/script.json`.
