@@ -237,7 +237,12 @@ if command -v pyftsubset >/dev/null 2>&1; then
   pyftsubset "$F" --text=1 --output-file="$t/one.ttf"
   printf 'video 640x360 fps=1 duration=1\nfont b=one.ttf\ntext "{}" font=b value=1 size=40 x=320 y=180\n' > "$t/one.af"
   has "static counter needs only the displayed digit" '"warnings":[]' "$af" check "$t/one.af"
+  printf 'video 640x360 fps=1 duration=1\nfont b=one.ttf\ntext "{}" font=b value=-2 decimals=2 size=40 x=320 y=180\n  value 0:1 1:1\n  decimals 0:0 1:0\n' > "$t/one.af"
+  has "constant tracks need only the displayed digit" '"warnings":[]' "$af" check "$t/one.af"
 fi
+printf 'video 64x64 fps=1 duration=1\nfont b=%s\ntext "1234.00" font=b size=52 x=32 y=32\ntext "{}" font=b value=1234 decimals=2 size=52 x=32 y=32\n' "$F" > "$t/wide.af"
+has "warns: wide literal" 'line 3: the text runs off the frame' "$af" check "$t/wide.af"
+has "warns: wide static counter" 'line 4: the text runs off the frame' "$af" check "$t/wide.af"
 # decimals renders exactly the text it stands for.
 same() { # name, text with {} and options, the plain text it must equal
   printf 'video 160x64 fps=1 duration=1 gray\nfont b=%s\ntext "%s" font=b size=30 x=80 y=32 %s\n' "$F" "{}" "$2" > "$t/d1.af"

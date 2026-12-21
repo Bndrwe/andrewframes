@@ -929,6 +929,22 @@ impl Node {
             None => false,
         }
     }
+    /// Keyframes can replace the base value with a single constant.
+    fn varies(&self, p: usize) -> bool {
+        match &self.tracks[p] {
+            Some(tr) => {
+                let mut k = 3;
+                while k < tr.keys.len() {
+                    if tr.keys[k] != tr.keys[1] {
+                        return true;
+                    }
+                    k += 2;
+                }
+                false
+            }
+            None => false,
+        }
+    }
 }
 
 /// Draws the scene at `t` seconds. Over footage (`see_through`) the background stays
@@ -1073,13 +1089,8 @@ fn tint(n: &Node, w: When, k: f32) -> Paint {
     Paint::Solid(Color { r: c.r * k, g: c.g * k, b: c.b * k })
 }
 
-/// Draws text centered on its cap height; lines split by \n stack 1.2 sizes
-/// apart, each aligned on its own, the block centered on y. Gives the path
-/// that `reveal` masks with.
-fn text(s: &Scene, c: &mut Canvas, n: &Node, w: When, reveal: f32) -> Path {
-    let font = &s.fonts[n.font];
-    let size = n.f(SIZE, w);
-    let shown = if n.text.contains("{}") {
+fn shown_text(n: &Node, w: When) -> String {
+    if n.text.contains("{}") {
         let v = n.val(VALUE, w);
         let places = num::cell(n.val(DECIMALS, w), 6);
         if places == 0 {
@@ -1090,7 +1101,16 @@ fn text(s: &Scene, c: &mut Canvas, n: &Node, w: When, reveal: f32) -> Path {
         }
     } else {
         n.text.clone()
-    };
+    }
+}
+
+/// Draws text centered on its cap height; lines split by \n stack 1.2 sizes
+/// apart, each aligned on its own, the block centered on y. Gives the path
+/// that `reveal` masks with.
+fn text(s: &Scene, c: &mut Canvas, n: &Node, w: When, reveal: f32) -> Path {
+    let font = &s.fonts[n.font];
+    let size = n.f(SIZE, w);
+    let shown = shown_text(n, w);
     let (tracking, align) = (n.f(TRACKING, w), n.f(ALIGN, w));
     let pitch = size * 1.2;
     // Every glyph's x, and with more than one line its line's y offset. One
@@ -1307,11 +1327,13 @@ fn warn(s: &Scene, i: usize, in_repeat: bool, top: bool, out: &mut Vec<String>) 
     }
     if n.kind == TEXT {
         let font = &s.fonts[n.font];
-        let mut chars = n.text.replace("{}", "");
-        if n.text.contains("{}") && !n.moves(VALUE) && !n.moves(DECIMALS) {
-            // A static counter needs only the glyphs its rendered value uses.
-            chars.push_str(&num::fixed(n.base[VALUE], num::cell(n.base[DECIMALS], 6)));
-        } else if n.text.contains("{}") {
+        let changing = n.text.contains("{}") && (n.varies(VALUE) || n.varies(DECIMALS));
+        let mut chars = if changing {
+            n.text.replace("{}", "")
+        } else {
+            shown_text(n, When { t: 0.0, copy: 0.0, dt: 0.0 })
+        };
+        if changing {
             chars.push_str("0123456789");
             // A '.' if `decimals` is ever 1 or more; a '-' if `value` is ever set below 0
             // (a track replaces the base value, so then only its keys count).
@@ -1372,11 +1394,11 @@ fn warn(s: &Scene, i: usize, in_repeat: bool, top: bool, out: &mut Vec<String>) 
             out.push(format!("{}: the font has no glyph for {} (drawn as boxes); use another font or other characters", n.at, list));
         }
         // Text wider than the frame, when nothing about its size or place moves.
-        if top && !n.text.contains("{}") && !n.moves(X) && !n.moves(SIZE) && !n.moves(SCALE) && !n.moves(TRACKING) && !n.moves(ALIGN) && !n.moves(ROTATE) && n.base[ROTATE] == 0.0
+        if top && !changing && !n.moves(X) && !n.moves(SIZE) && !n.moves(SCALE) && !n.moves(TRACKING) && !n.moves(ALIGN) && !n.moves(ROTATE) && n.base[ROTATE] == 0.0
             && (n.moves(REVEAL) || n.base[REVEAL] >= 0.999)
         {
             let (size, sc) = (narrow(n.base[SIZE]), narrow(n.base[SCALE]));
-            let parts: Vec<&str> = n.text.split("\n").collect();
+            let parts: Vec<&str> = chars.split("\n").collect();
             let mut widest = 0.0f32;
             let mut k = 0;
             while k < parts.len() {
