@@ -239,6 +239,12 @@ has "warns: default sound length" 'line 3: sfx boom runs to 1.7 s' "$af" check "
 printf 'video 64x64 fps=1 duration=1\nrect from=-2 to=-1\nrect from=-1 to=0\n' > "$t/early.af"
 has "warns: entirely before the video" 'line 2: never shown: it ends at -1 s' "$af" check "$t/early.af"
 has "warns: end excludes frame zero" 'line 3: never shown: it ends at 0 s' "$af" check "$t/early.af"
+printf 'video 64x64 fps=1 duration=2\naudio voice.wav at=2\nclip a.mp4 at=2\nclip b.mp4 at=1 from=1 to=5 speed=2\n' > "$t/media.af"
+has "audio starts at end" "line 2: audio $t/voice.wav at 2 s" "$af" check "$t/media.af"
+has "clip starts at end" "line 3: clip $t/a.mp4 at 2 s" "$af" check "$t/media.af"
+has "trimmed clip speed affects end" "line 4: clip $t/b.mp4 runs to 3 s" "$af" check "$t/media.af"
+printf 'video 64x64 fps=1 duration=2\nclip b.mp4 at=1 from=1 to=3 speed=2\n' > "$t/media.af"
+has "trimmed clip ends exactly at boundary" '"warnings":[]' "$af" check "$t/media.af"
 # A number font need not contain digits the counter never uses.
 if command -v pyftsubset >/dev/null 2>&1; then
   pyftsubset "$F" --text=1 --output-file="$t/one.ttf"
@@ -262,8 +268,8 @@ printf 'video 64x64 fps=1 duration=1\nfont b=%s\ntext "1234.00" font=b size=52 x
 has "hidden text does not overflow" '"warnings":[]' "$af" check "$t/hidden.af"
 # decimals renders exactly the text it stands for.
 same() { # name, text with {} and options, the plain text it must equal
-  printf 'video 160x64 fps=1 duration=1 gray\nfont b=%s\ntext "%s" font=b size=30 x=80 y=32 %s\n' "$F" "{}" "$2" > "$t/d1.af"
-  printf 'video 160x64 fps=1 duration=1 gray\nfont b=%s\ntext "%s" font=b size=30 x=80 y=32\n' "$F" "$3" > "$t/d2.af"
+  printf 'video 480x64 fps=1 duration=1 gray\nfont b=%s\ntext "%s" font=b size=30 x=240 y=32 %s\n' "$F" "{}" "$2" > "$t/d1.af"
+  printf 'video 480x64 fps=1 duration=1 gray\nfont b=%s\ntext "%s" font=b size=30 x=240 y=32\n' "$F" "$3" > "$t/d2.af"
   a=$("$af" render "$t/d1.af" --to 1 2>/dev/null | cksum); b=$("$af" render "$t/d2.af" --to 1 2>/dev/null | cksum)
   [ "$a" = "$b" ] && [ "${a%% *}" != "4294967295" ] && ok "$1" || no "$1 ($a vs $b)"
 }
@@ -274,6 +280,8 @@ same "decimals rounds 0.45 up" "value=0.45 decimals=1" "0.5"
 same "decimals below 0.45" "value=0.44999999999999996 decimals=1" "0.4"
 same "multiplication creates a false tie" "value=6.449999999999999 decimals=1" "6.4"
 same "negative decimal tie rounds up" "value=-0.45 decimals=1" "-0.4"
+same "large integer with six places" "value=5000000000 decimals=6" "5000000000.000000"
+same "large negative with six places" "value=-5000000000.25 decimals=6" "-5000000000.250000"
 same "decimals=1 pads 3 to 3.0" "value=3 decimals=1" "3.0"
 same "decimals rounds 9.996 up to 10.00" "value=9.996 decimals=2" "10.00"
 same "decimals drops the sign of -0.004" "value=-0.004 decimals=2" "0.00"
