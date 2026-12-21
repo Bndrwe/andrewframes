@@ -601,7 +601,8 @@ fn sfx(s: &mut Scene, t: &Vec<String>) -> Result<(), String> {
         } else if k == "len" {
             x.len = v;
         } else if k == "to" {
-            x.to = v;
+            // A written `to` is never below 0, so below 0 can only mean left out.
+            x.to = if v < 0.0 { 0.0 } else { v };
         } else {
             return Err(usage);
         }

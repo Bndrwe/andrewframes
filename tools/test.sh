@@ -94,12 +94,18 @@ set -- $(pix 12 32); a="$1 $3"; set -- $(pix 52 32); b="$1 $3"
 set -- $a $b
 [ "$1" -gt "$2" ] && [ "$4" -gt "$3" ] && ok "line gradient runs end to end (left r,b=$1,$2 right r,b=$3,$4)" || no "line gradient runs end to end (left r,b=$1,$2 right r,b=$3,$4)"
 silent() { tail -c +45 "$1" | tr -d '\000' | wc -c | tr -d ' '; }
-printf 'video 64x64 fps=1 duration=1\nsfx typing at=0.2 to=0.6\n' > "$t/type1.af"
-printf 'video 64x64 fps=1 duration=1\nsfx typing at=0.6 to=0.2\n' > "$t/type2.af"
-"$af" sound "$t/type1.af" "$t/type1.wav" >/dev/null 2>&1
-"$af" sound "$t/type2.af" "$t/type2.wav" >/dev/null 2>&1
-[ "$(silent "$t/type1.wav")" -gt 0 ] && ok "typing ticks between at and to" || no "typing ticks between at and to"
-[ -f "$t/type2.wav" ] && [ "$(silent "$t/type2.wav")" = 0 ] && ok "typing with to before at is silent" || no "typing with to before at is silent"
+typing() { # name, sfx options, "ticks" or "silent"
+  printf 'video 64x64 fps=1 duration=1\nsfx typing %s\n' "$2" > "$t/type.af"
+  rm -f "$t/type.wav"; "$af" sound "$t/type.af" "$t/type.wav" >/dev/null 2>&1
+  if [ ! -f "$t/type.wav" ]; then no "$1: no wav"; return; fi
+  n=$(silent "$t/type.wav")
+  if [ "$3" = ticks ]; then [ "$n" -gt 0 ] && ok "$1" || no "$1"; else [ "$n" = 0 ] && ok "$1" || no "$1 ($n nonzero bytes)"; fi
+}
+typing "typing ticks between at and to" "at=0.2 to=0.6" ticks
+typing "typing without to ticks to the end" "at=0.6" ticks
+typing "typing with to before at is silent" "at=0.6 to=0.2" silent
+typing "typing with to equal to at is silent" "at=0.6 to=0.6" silent
+typing "typing with a negative to is silent" "at=0.6 to=-1" silent
 
 # Render a short scene to MP4.
 cat > "$t/short.af" <<AF
