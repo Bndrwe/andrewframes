@@ -64,8 +64,24 @@ printf 'video 640x360 fps=30 duration=1\nfont b=%s\ntext "one\\ntwo" font=b size
 has "multi-line text" '"ok":true' "$af" still "$t/lines.af" 0.5 "$t/lines.png"
 printf 'video 64x64 fps=29.97 duration=1\n' > "$t/fps.af"
 has "fps must be whole" 'whole number' "$af" check "$t/fps.af"
-printf 'group x=0\n  circle x=10 y=10 r=4\nvideo 640x360 fps=30 duration=1\n' > "$t/late.af"
-has "group above video" '"ok":true' "$af" check "$t/late.af"
+# A group before the video header still rotates around the video center.
+printf 'group rotate=180\n  circle x=16 y=32 r=6\n' > "$t/group"
+printf 'video 64x64 fps=1 duration=1 gray\n' > "$t/header"
+cat "$t/group" "$t/header" > "$t/late.af"
+cat "$t/header" "$t/group" > "$t/early.af"
+"$af" render "$t/early.af" > "$t/early.raw" 2>/dev/null &&
+  "$af" render "$t/late.af" > "$t/late.raw" 2>/dev/null &&
+  [ "$(wc -c < "$t/late.raw")" -eq 4096 ] &&
+  [ "$(od -An -tu1 -j 2096 -N 1 "$t/late.raw")" -gt 160 ] &&
+  cmp -s "$t/early.raw" "$t/late.raw" && ok "group pivot before video" || no "group pivot before video"
+
+# A still at frame 2 must use the grain and dither seed of that frame.
+printf 'video 64x64 fps=4 duration=1 grain=0.08 bg=#808080\n' > "$t/seed.af"
+"$af" render "$t/seed.af" --from 0.5 --to 0.75 > "$t/seed.raw" 2>/dev/null &&
+  "$af" still "$t/seed.af" 0.5 "$t/seed.png" >/dev/null &&
+  ffmpeg -v error -i "$t/seed.png" -pix_fmt rgb24 -f rawvideo - > "$t/still.raw" &&
+  [ "$(wc -c < "$t/seed.raw")" -eq 12288 ] &&
+  cmp -s "$t/seed.raw" "$t/still.raw" && ok "still matches frame 2" || no "still differs from frame 2"
 printf 'video 64x64 fps=1 duration=1\r\ncircle x=10 r=4\r\n' > "$t/crlf.af"
 has "CRLF scene" '"ok":true' "$af" check "$t/crlf.af"
 printf 'video 64x64 fps=1 duration=1\ncircle "a\tb"\n' > "$t/tab.af"
