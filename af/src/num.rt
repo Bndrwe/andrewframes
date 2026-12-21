@@ -280,14 +280,14 @@ pub fn fixed(x: f64, places: usize) -> String {
     // and fractional parts in integer arithmetic.
     let whole = if x < 0.0 { ceil(x) } else { floor(x) };
     let scaled = x * scale;
-    // Leave one bit for the half step even after division by scale.
-    // Above this limit adjacent decimal thresholds can map to the same x.
-    let delta = if abs(scaled) < TWO52 * 0.5 {
+    let delta = if abs(scaled) < TWO52 {
         // Compare with the full midpoint in one division. Multiplying
         // first can hide a tie (1.005) or create one (6.449999999999999).
         // Adding the whole part after dividing rounds twice (1.765).
         let lower = floor(scaled);
-        let rounded = if x < (lower + 0.5) / scale { lower } else { lower + 1.0 };
+        // A large value may already represent the lower decimal exactly
+        // even if the midpoint also maps to that same float.
+        let rounded = if x == lower / scale || x < (lower + 0.5) / scale { lower } else { lower + 1.0 };
         rounded - whole * scale
     } else {
         // Use the remaining precision of the fraction directly.

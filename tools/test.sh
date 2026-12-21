@@ -290,6 +290,8 @@ same "large integer with six places" "value=5000000000 decimals=6" "5000000000.0
 same "large negative with six places" "value=-5000000000.25 decimals=6" "-5000000000.250000"
 same "large decimal keeps the final digit" "value=274877906944.0001 decimals=4" "274877906944.0001"
 same "large negative keeps the final digit" "value=-274877906944.0001 decimals=4" "-274877906944.0001"
+same "large six-place tie rounds up" "value=3000000000.0000005 decimals=6" "3000000000.000001"
+same "large negative six-place tie rounds up" "value=-3000000000.0000005 decimals=6" "-3000000000.000000"
 same "decimals=1 pads 3 to 3.0" "value=3 decimals=1" "3.0"
 same "decimals rounds 9.996 up to 10.00" "value=9.996 decimals=2" "10.00"
 same "decimals drops the sign of -0.004" "value=-0.004 decimals=2" "0.00"
