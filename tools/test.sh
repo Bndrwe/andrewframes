@@ -71,6 +71,29 @@ shell_status=0
 (cd "$t" && sh -c "$("$af" ffmpeg evil.af evil.mp4)") >/dev/null 2>&1 || shell_status=$?
 [ "$shell_status" -ne 0 ] && [ ! -e "$t/PWNED" ] && ok "ffmpeg error is not a shell command" || no "ffmpeg error is not a shell command (status $shell_status)"
 
+# `af ffmpeg` with no scene used to print help and exit 0. The shell then ran
+# `af check`, `af info` and `af still` from that text.
+ffmpeg_status=0
+stdout=$("$af" ffmpeg 2>"$t/ffnone.err") || ffmpeg_status=$?
+grep -q '"ok":false' "$t/ffnone.err" && [ "$ffmpeg_status" -ne 0 ] && [ "$stdout" = "exit 1" ] &&
+  ok "ffmpeg with no scene is exit 1" || no "ffmpeg with no scene is exit 1 (status $ffmpeg_status stdout <$stdout>)"
+mkdir -p "$t/fakebin"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/help-ran"\n' "$t" > "$t/fakebin/af"
+chmod +x "$t/fakebin/af"
+shell_status=0
+(PATH="$t/fakebin:$PATH"; sh -c "$("$af" ffmpeg)") >/dev/null 2>&1 || shell_status=$?
+[ "$shell_status" -ne 0 ] && [ ! -e "$t/help-ran" ] &&
+  ok "ffmpeg with no scene does not run help" || no "ffmpeg with no scene does not run help (status $shell_status)"
+help_ok() {
+  help_status=0
+  help_out=$("$@") || help_status=$?
+  [ "$help_status" = 0 ] && case $help_out in *'af check SCENE'*) return 0 ;; esac
+  no "help unchanged ($*): status $help_status out <$help_out>"
+  return 1
+}
+help_ok "$af" && help_ok "$af" help && help_ok "$af" --help && help_ok "$af" check &&
+  ok "help unchanged for af, help, --help, and check"
+
 # -map labels are single-quoted, so [v] and [out] are not globs when v, o, u, t exist.
 mkdir -p "$t/glob"
 touch "$t/glob/v" "$t/glob/o" "$t/glob/u" "$t/glob/t"

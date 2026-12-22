@@ -460,6 +460,11 @@ fn ffmpeg(s: &Scene, out: &str) -> Result<(), String> {
 
 fn run(args: &Vec<String>) -> Result<(), String> {
     let cmd = if args.len() > 1 { args[1].as_str() } else { "help" };
+    // `sh -c "$(af ffmpeg)"` runs stdout. No scene is the same missing-output
+    // error as `af ffmpeg SCENE`, so the shell gets `exit 1` instead of help.
+    if cmd == "ffmpeg" && args.len() < 3 {
+        return Err(String::from("write af ffmpeg SCENE OUT.mp4"));
+    }
     if cmd == "help" || cmd == "--help" || args.len() < 3 {
         say(HELP);
         return Ok(());
