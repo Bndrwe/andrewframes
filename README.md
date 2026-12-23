@@ -140,3 +140,7 @@ The film and the figures in `docs/figures` were made before editing support land
 ## Fonts
 
 Inter Display is under the SIL Open Font License, see `assets/fonts/OFL-Inter.txt`. Noto Naskh Arabic is under the SIL Open Font License, see `assets/fonts/OFL-NotoNaskhArabic.txt`.
+
+## License
+
+andrewframes is under the Apache License 2.0, see [`LICENSE`](LICENSE). The fonts keep their own licenses, listed above.
