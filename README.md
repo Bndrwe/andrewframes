@@ -139,7 +139,7 @@ The film and the figures in `docs/figures` were made before editing support land
 
 ## Fonts
 
-Inter Display is under the SIL Open Font License, see `assets/fonts/OFL-Inter.txt`. Noto Naskh Arabic is under the SIL Open Font License, see `assets/fonts/OFL-NotoNaskhArabic.txt`.
+Inter Display is under the SIL Open Font License, see `assets/fonts/OFL-Inter.txt`. Noto Naskh Arabic is under the SIL Open Font License, see `assets/fonts/OFL-NotoNaskhArabic.txt`. The Liberation fonts used by the figures are under their own license, see `docs/figures/fonts/LICENSE-Liberation.txt`.
 
 ## License
 
