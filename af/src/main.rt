@@ -19,10 +19,12 @@ use std::io::Write;
 
 const HELP: &str = "af: motion graphics from a text file, drawn natively.
 
-  af check SCENE                  {\"ok\":true,...}, or the line that is wrong
+  af check SCENE                  {\"ok\":true,...,\"warnings\":[...]}, or the line that is wrong
   af info SCENE                   size, fps, frames, pixel format, audio and clips, as JSON
   af still SCENE SECONDS OUT.png  one frame of the graphics, to look at
-  af sheet SCENE OUT.png [N]      N frames across the whole video on one image (16)
+  af sheet SCENE OUT.png [N] [FROM TO]
+                                  N frames across the video (16), or across FROM..TO
+                                  seconds, on one image
   af render SCENE [--from S] [--to S] [--threads N]
                                   raw frames to stdout, in the format `af info` gives
   af sound SCENE OUT.wav          the scene's sfx lines, synthesized
@@ -281,11 +283,43 @@ fn shrink(src: &[u8], width: usize, ch: usize, k: usize, tw: usize, th: usize, t
     }
 }
 
+/// Retain the precision of a validated, nonnegative sheet endpoint.
+/// The CLI allows +01, .5 and 1.e2, while JSON requires 1, 0.5 and 1.0e2.
+fn sheet_seconds(raw: &str, value: f64) -> String {
+    if value == 0.0 {
+        return String::from("0");
+    }
+    let mut out = String::new();
+    let mut leading = true;
+    let mut point = false;
+    for ch in raw.chars() {
+        if leading && (ch == '+' || ch == '0') {
+            continue;
+        }
+        if (leading && ch == '.') || (point && (ch == 'e' || ch == 'E')) {
+            out.push('0');
+        }
+        leading = false;
+        point = ch == '.';
+        out.push(ch);
+    }
+    if point {
+        out.push('0');
+    }
+    out
+}
+
 /// N frames from across the video, shrunk onto one image.
 fn sheet(s: &Scene, args: &Vec<String>) -> Result<(), String> {
     let path = if args.len() > 3 { args[3].clone() } else { String::from("sheet.png") };
     let n = if args.len() > 4 { num::cell(number(args, 4, "N")?, 400) } else { 16 };
     let n = if n == 0 { 1 } else { n };
+    // An optional time range, FROM and TO seconds, to look at one beat closely.
+    let ranged = args.len() > 5;
+    let (t0, t1) = if ranged { (number(args, 5, "FROM")?, number(args, 6, "TO")?) } else { (0.0, s.duration) };
+    if ranged && !(t0 >= 0.0 && t0 < t1 && t1 <= s.duration) {
+        return Err(format!("sheet takes FROM and TO with 0 <= FROM < TO <= {} (the video's seconds)", num::show(s.duration)));
+    }
     let mut cols = 1;
     while cols * cols < n {
         cols += 1;
@@ -315,7 +349,12 @@ fn sheet(s: &Scene, args: &Vec<String>) -> Result<(), String> {
                 if j < batch {
                     let at = i + j;
                     scope.spawn(move || {
-                        let index = num::cell((fd(at) + 0.5) / fd(n) * fd(total as usize), 10000000) as u32;
+                        let index = if ranged {
+                            // Same floor index as the unscoped sheet: floor(sample_time * fps).
+                            num::cell((t0 + (fd(at) + 0.5) / fd(n) * (t1 - t0)) * fd(s.fps as usize), 10000000) as u32
+                        } else {
+                            num::cell((fd(at) + 0.5) / fd(n) * fd(total as usize), 10000000) as u32
+                        };
                         let index = if index < total { index } else { total - 1 };
                         frame(s, &mut w.canvas, &mut w.acc, index, false);
                         w.canvas.bytes(&mut w.bytes, ch, s.grain, index);
@@ -341,7 +380,11 @@ fn sheet(s: &Scene, args: &Vec<String>) -> Result<(), String> {
         i += batch;
     }
     write(&path, &png::encode(sw, sh, ch, &img))?;
-    say(&format!("{{\"ok\":true,\"file\":{},\"frames\":{}}}", json(&path), n));
+    if ranged {
+        say(&format!("{{\"ok\":true,\"file\":{},\"frames\":{},\"from\":{},\"to\":{}}}", json(&path), n, sheet_seconds(&args[5], t0), sheet_seconds(&args[6], t1)));
+    } else {
+        say(&format!("{{\"ok\":true,\"file\":{},\"frames\":{}}}", json(&path), n));
+    }
     Ok(())
 }
 
@@ -479,8 +522,18 @@ fn run(args: &Vec<String>) -> Result<(), String> {
             }
             i += 1;
         }
+        let found = scene::warnings(&s);
+        let mut warnings = String::new();
+        let mut i = 0;
+        while i < found.len() {
+            if i > 0 {
+                warnings.push(',');
+            }
+            warnings.push_str(&json(&found[i]));
+            i += 1;
+        }
         say(&format!(
-            "{{\"ok\":true,\"elements\":{},\"texts\":{},\"fonts\":{},\"audio\":{},\"sfx\":{},\"clips\":{},\"seconds\":{},\"frames\":{}}}",
+            "{{\"ok\":true,\"elements\":{},\"texts\":{},\"fonts\":{},\"audio\":{},\"sfx\":{},\"clips\":{},\"seconds\":{},\"frames\":{},\"warnings\":[{}]}}",
             s.nodes.len(),
             texts,
             s.fonts.len(),
@@ -488,7 +541,8 @@ fn run(args: &Vec<String>) -> Result<(), String> {
             s.sfx.len(),
             s.clips.len(),
             num::show(s.duration),
-            s.frames()
+            s.frames(),
+            warnings
         ));
     } else if cmd == "info" {
         let mut audio = String::new();

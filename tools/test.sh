@@ -229,6 +229,10 @@ sound_check "typing with to equal to at is silent" "at=0.6 to=0.6" silent
 sound_check "typing with a negative to is silent" "at=0.6 to=-1" silent
 sound_check "typing skips ticks before the film" "at=-6000" ticks
 sound_check "typing keeps the phase of a negative start" "at=-0.25 len=0.5 to=0.2" silent
+sound_check "typing skips a pre-roll tick at the excluded end" "at=-1.1 len=0.3 to=0.1" silent
+sound_check "typing includes a pre-roll tick before the end" "at=-1.1 len=0.3 to=0.11" ticks
+sound_check "distant decimal pre-roll excludes the endpoint" "at=-100.1 len=0.3 to=0.1" silent
+sound_check "distant decimal pre-roll includes the next tick" "at=-100.1 len=0.3 to=0.11" ticks
 sound_check "bed without to can start before the film" "at=-2" ticks bed
 sound_check "bed ending before the film is silent" "at=-2 to=-1" silent bed
 printf 'sfx typing\nvideo 64x64 fps=1 duration=6000\n' > "$t/limit.af"
@@ -255,6 +259,145 @@ for start in 0 -0.07; do
   "$af" sound "$t/type.af" "$t/start-$start.wav" >/dev/null
 done
 cmp -s "$t/start-0.wav" "$t/start--0.07.wav" && ok "decimal pre-roll keeps phase" || no "decimal pre-roll shifts ticks"
+# Both renders could agree even if both lost the second tick. Compare with
+# the exclusive endpoint too, allowing for jitter from -20 to +50 ms.
+phase_wav() { # start, end, file
+  printf 'video 64x64 fps=1 duration=2\nsfx typing at=%s len=1 to=%s\n' "$1" "$2" > "$t/type.af"
+  "$af" sound "$t/type.af" "$3" >/dev/null && [ "$(wc -c < "$3")" -eq 192044 ]
+}
+tick_window() { # file, time in ms, expected activity (0 or 1)
+  od -An -v -tu1 -j $((44 + ($2 - 20) * 96)) -N 6720 "$1" |
+    awk -v want="$3" '{ n += NF; for (i=1; i<=NF; i++) if ($i) heard=1 } END { exit !(n == 6720 && heard+0 == want) }'
+}
+phase_pair() { # start, pre-roll start, exclusive end, inclusive case, tick in ms
+  phase_wav "$1" "$4" "$t/full.wav" &&
+    phase_wav "$2" "$4" "$t/early.wav" &&
+    phase_wav "$1" "$3" "$t/short.wav" &&
+    cmp -s "$t/full.wav" "$t/early.wav" &&
+    tick_window "$t/full.wav" "$5" 1 &&
+    tick_window "$t/short.wav" "$5" 0
+}
+phase_pair 0 -100000000000 1 1.00005 1000 && ok "whole-step pre-roll keeps the last tick" || no "whole-step pre-roll tick"
+phase_pair 0.5 -100000000000.5 1.5 1.50005 1500 && ok "half-step pre-roll keeps the last tick" || no "half-step pre-roll tick"
+phase_pair 0.5 -0.5 0.5 0.500000000000001 500 &&
+  phase_wav -0.5 0.5 "$t/exact.wav" && cmp -s "$t/short.wav" "$t/exact.wav" &&
+  ok "pre-roll preserves a positive interval at the first tick" || no "first tick near the excluded end"
+phase_pair 0.5 -0.5 1.5 1.500000000000002 1500 && tick_window "$t/early.wav" 500 1 &&
+  ok "pre-roll keeps both ticks just past the second boundary" || no "second tick near the excluded end"
+
+# Round 2: warnings, decimals, poly, sheet ranges.
+printf 'video 640x360 fps=30 duration=2\nfont b=%s\ncircle x=10 r=4 from=3\ntext "Wide enough to leave the frame" font=b size=200 x=320 y=180\n  opacity 0:0 5:1\n' "$F" > "$t/warn.af"
+has "warns: never shown" 'line 3: never shown' "$af" check "$t/warn.af"
+has "warns: text off frame" 'runs off the frame' "$af" check "$t/warn.af"
+printf 'video 640x360 fps=30 duration=2\nfont b=%s\ntext "abc" font=b size=40 scale=-1 x=0 align=left\ntext "abc" font=b size=40 scale=-1 x=640 align=right\n' "$F" > "$t/mirror.af"
+has "warns: mirrored text past left" 'line 3: the text runs off the frame' "$af" check "$t/mirror.af"
+has "warns: mirrored text past right" 'line 4: the text runs off the frame' "$af" check "$t/mirror.af"
+has "warns: keyframe after end" 'line 5: its last' "$af" check "$t/warn.af"
+has "no warnings on launch" '"warnings":[]' "$af" check "$L"
+printf 'video 640x360 fps=30 duration=2\nrect x=10 from=3 to=4\nsfx typing at=0.5 to=5\nsfx boom at=3\n' > "$t/warn2.af"
+has "warns: starts after the end" 'line 2: never shown: it starts at 3 s, after' "$af" check "$t/warn2.af"
+has "warns: sfx runs past the end" 'line 3: sfx typing runs to 5 s' "$af" check "$t/warn2.af"
+has "warns: sfx starts after the end" 'line 4: sfx boom at 3 s starts after' "$af" check "$t/warn2.af"
+printf 'video 640x360 fps=30 duration=1\nsfx boom at=0.9 len=0.5\nsfx boom at=0.1\n' > "$t/tails.af"
+has "warns: explicit sound length" 'line 2: sfx boom runs to 1.4 s' "$af" check "$t/tails.af"
+has "warns: default sound length" 'line 3: sfx boom runs to 1.7 s' "$af" check "$t/tails.af"
+printf 'video 64x64 fps=1 duration=1\nrect from=-2 to=-1\nrect from=-1 to=0\n' > "$t/early.af"
+has "warns: entirely before the video" 'line 2: never shown: it ends at -1 s' "$af" check "$t/early.af"
+has "warns: end excludes frame zero" 'line 3: never shown: it ends at 0 s' "$af" check "$t/early.af"
+printf 'video 64x64 fps=2 duration=2\ngroup from=0 to=1\n  group\n    rect from=1 to=2\n' > "$t/window.af"
+has "warns: disjoint ancestor interval" 'line 4: never shown: outside the enclosing group' "$af" check "$t/window.af"
+printf 'video 64x64 fps=2 duration=2\ngroup from=0 to=1\n  rect from=0.5 to=2\n' > "$t/window.af"
+has "overlapping parent and child" '"warnings":[]' "$af" check "$t/window.af"
+printf 'video 64x64 fps=1 duration=2\naudio voice.wav at=2\nclip a.mp4 at=2\nclip b.mp4 at=1 from=1 to=5 speed=2\n' > "$t/media.af"
+has "audio starts at end" "line 2: audio $t/voice.wav at 2 s" "$af" check "$t/media.af"
+has "clip starts at end" "line 3: clip $t/a.mp4 at 2 s" "$af" check "$t/media.af"
+has "trimmed clip speed affects end" "line 4: clip $t/b.mp4 runs to 3 s" "$af" check "$t/media.af"
+printf 'video 64x64 fps=1 duration=2\nclip b.mp4 at=1 from=1 to=3 speed=2\n' > "$t/media.af"
+has "trimmed clip ends exactly at boundary" '"warnings":[]' "$af" check "$t/media.af"
+# A number font need not contain digits the counter never uses.
+if command -v pyftsubset >/dev/null 2>&1; then
+  pyftsubset "$F" --text=1 --output-file="$t/one.ttf"
+  printf 'video 640x360 fps=1 duration=1\nfont b=one.ttf\ntext "{}" font=b value=1 size=40 x=320 y=180\n' > "$t/one.af"
+  has "static counter needs only the displayed digit" '"warnings":[]' "$af" check "$t/one.af"
+  printf 'video 640x360 fps=1 duration=1\nfont b=one.ttf\ntext "{}" font=b value=-2 decimals=2 size=40 x=320 y=180\n  value 0:1 1:1\n  decimals 0:0 1:0\n' > "$t/one.af"
+  has "constant tracks need only the displayed digit" '"warnings":[]' "$af" check "$t/one.af"
+  pyftsubset "$F" --text=12 --output-file="$t/two.ttf"
+  printf 'video 640x360 fps=2 duration=1\nfont b=two.ttf\ntext "{}" font=b size=40 x=320 y=180\n  value 0:1 1:2\n' > "$t/two.af"
+  has "unused digits are only a possibility" 'may show boxes if it uses' "$af" check "$t/two.af"
+  pyftsubset "$F" --text=0123456789 --output-file="$t/digits.ttf"
+  printf 'video 640x360 fps=30 duration=1\nfont b=digits.ttf\ntext "{}" font=b size=40 x=320 y=180\n  value 0:0 1:100 inback\n' > "$t/back.af"
+  has "inback can need a minus sign" 'font lacks -' "$af" check "$t/back.af"
+  sed 's/ inback/ linear/' "$t/back.af" > "$t/linear.af"
+  has "linear count needs no minus sign" '"warnings":[]' "$af" check "$t/linear.af"
+fi
+printf 'video 64x64 fps=1 duration=1\nfont b=%s\ntext "1234.00" font=b size=52 x=32 y=32\ntext "{}" font=b value=1234 decimals=2 size=52 x=32 y=32\n' "$F" > "$t/wide.af"
+has "warns: wide literal" 'line 3: the text runs off the frame' "$af" check "$t/wide.af"
+has "warns: wide static counter" 'line 4: the text runs off the frame' "$af" check "$t/wide.af"
+printf 'video 64x64 fps=1 duration=1\nfont b=%s\ntext "1234.00" font=b size=52 x=32 y=32\n  reveal 0:0 1:0\n' "$F" > "$t/hidden.af"
+has "hidden text does not overflow" '"warnings":[]' "$af" check "$t/hidden.af"
+# decimals renders exactly the text it stands for.
+same() { # name, text with {} and options, the plain text it must equal
+  printf 'video 480x64 fps=1 duration=1 gray\nfont b=%s\ntext "%s" font=b size=30 x=240 y=32 %s\n' "$F" "{}" "$2" > "$t/d1.af"
+  printf 'video 480x64 fps=1 duration=1 gray\nfont b=%s\ntext "%s" font=b size=30 x=240 y=32\n' "$F" "$3" > "$t/d2.af"
+  a=$("$af" render "$t/d1.af" --to 1 2>/dev/null | cksum); b=$("$af" render "$t/d2.af" --to 1 2>/dev/null | cksum)
+  [ "$a" = "$b" ] && [ "${a%% *}" != "4294967295" ] && ok "$1" || no "$1 ($a vs $b)"
+}
+same "decimals=2 draws 1.77" "value=1.77 decimals=2" "1.77"
+same "decimals rounds a decimal tie up" "value=1.005 decimals=2" "1.01"
+same "full midpoint avoids double rounding" "value=1.765 decimals=2" "1.77"
+same "neighbor below the full midpoint" "value=1.764999999999999 decimals=2" "1.76"
+same "decimals just below a tie" "value=1.004999 decimals=2" "1.00"
+same "decimals rounds 0.45 up" "value=0.45 decimals=1" "0.5"
+same "decimals below 0.45" "value=0.44999999999999996 decimals=1" "0.4"
+same "multiplication creates a false tie" "value=6.449999999999999 decimals=1" "6.4"
+same "negative decimal tie rounds up" "value=-0.45 decimals=1" "-0.4"
+same "large integer with six places" "value=5000000000 decimals=6" "5000000000.000000"
+same "large negative with six places" "value=-5000000000.25 decimals=6" "-5000000000.250000"
+same "large decimal keeps the final digit" "value=274877906944.0001 decimals=4" "274877906944.0001"
+same "large negative keeps the final digit" "value=-274877906944.0001 decimals=4" "-274877906944.0001"
+same "large six-place tie rounds up" "value=3000000000.0000005 decimals=6" "3000000000.000001"
+same "large negative six-place tie rounds up" "value=-3000000000.0000005 decimals=6" "-3000000000.000000"
+same "decimals=1 pads 3 to 3.0" "value=3 decimals=1" "3.0"
+same "decimals rounds 9.996 up to 10.00" "value=9.996 decimals=2" "10.00"
+same "decimals drops the sign of -0.004" "value=-0.004 decimals=2" "0.00"
+same "decimals=3 on -2.5" "value=-2.5 decimals=3" "-2.500"
+# poly fills inside its corners and nowhere else.
+printf 'video 64x64 fps=1 duration=1 gray\npoly "0,0 40,0 0,40" x=10 y=10 fill=1\n' > "$t/poly.af"
+frame "$t/poly.af"
+i=$(pix 18 18 | tr -d ' '); o=$(pix 45 45 | tr -d ' ')
+[ "${i:-0}" -gt 200 ] && [ "${o:-255}" -lt 30 ] && ok "poly fills inside only (in $i, out $o)" || no "poly fills inside only (in $i, out $o)"
+printf 'video 640x360 fps=30 duration=1\nfont b=%s\ntext "{}x" font=b value=1.77 decimals=2 size=80 x=320 y=180\npoly "0,0 120,0 60,90" x=300 y=60 fill=0.8\n' "$F" > "$t/r2.af"
+has "decimals and poly" '"ok":true' "$af" still "$t/r2.af" 0.5 "$t/r2.png"
+printf 'video 64x64 fps=1 duration=1\npoly "0,0 10,0"\n' > "$t/badpoly.af"
+has "poly needs 3 corners" 'line 2: poly needs' "$af" check "$t/badpoly.af"
+for corners in "0,0 40 0,40,20" "0,0 40,0 0,40,20,10" "0,0 40,0 ,40" "0,0 40,0 0,40,"; do
+  printf 'video 64x64 fps=1 duration=1\npoly "%s"\n' "$corners" > "$t/badpoly.af"
+  has "rejects malformed corners: $corners" 'line 2: poly needs' "$af" check "$t/badpoly.af"
+done
+has "sheet range" '"from":1,"to":2' "$af" sheet "$L" "$t/range.png" 6 1 2
+has "sheet keeps sub-millisecond times" '"from":0.0001,"to":0.0004' "$af" sheet "$L" "$t/range.png" 2 0.0001 0.0004
+has "sheet writes JSON numbers" '"from":0.5,"to":1.0e0' "$af" sheet "$L" "$t/range.png" 2 +.5 001.e0
+has "sheet range checked" 'FROM < TO' "$af" sheet "$L" "$t/range.png" 6 2 1
+# One tile per sheet. Only the second half contains the white rectangle.
+printf 'video 64x64 fps=10 duration=2 gray bg=#000\nrect x=32 y=32 w=56 h=56 fill=1 from=1\n' > "$t/beat.af"
+for start in 0 1; do
+  "$af" sheet "$t/beat.af" "$t/beat-$start.png" 1 "$start" "$((start + 1))" || no "render beat $start"
+done
+beat_pixel() { ffmpeg -v error -i "$1" -vf 'crop=1:1:36:36,format=gray' -f rawvideo - | od -An -tu1 | tr -d ' '; }
+dark=$(beat_pixel "$t/beat-0.png")
+light=$(beat_pixel "$t/beat-1.png")
+[ "${dark:-255}" -lt 30 ] && [ "${light:-0}" -gt 200 ] && ok "sheet samples the requested beat" || no "wrong beat ($dark, $light)"
+# Tile 0 of 16 on a 30 fps, 8 s film samples 0.25 s, which is not a frame time.
+# Unscoped sheet uses floor(0.25*30)=7 (t=7/30, rect still hidden). Rounding
+# with +0.5 would pick frame 8 (t=8/30, rect shown). Ranged sheet must match.
+printf 'video 64x64 fps=30 duration=8 gray bg=#000\nrect x=32 y=32 w=56 h=56 fill=1 from=0.25\n' > "$t/sheet-floor.af"
+"$af" sheet "$t/sheet-floor.af" "$t/sheet-full.png" 16 || no "unscoped sheet for floor index"
+"$af" sheet "$t/sheet-floor.af" "$t/sheet-ranged.png" 16 0 8 || no "ranged sheet for floor index"
+full0=$(beat_pixel "$t/sheet-full.png")
+range0=$(beat_pixel "$t/sheet-ranged.png")
+cmp -s "$t/sheet-full.png" "$t/sheet-ranged.png" && [ "${full0:-255}" -lt 30 ] && [ "${range0:-255}" -lt 30 ] &&
+  ok "ranged sheet uses the same floor frame as unscoped sheet" ||
+  no "ranged sheet frame index ($full0 vs $range0)"
 
 # Render a short scene to MP4.
 cat > "$t/short.af" <<AF
