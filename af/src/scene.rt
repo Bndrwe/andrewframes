@@ -6,12 +6,13 @@
 use crate::ease::{self, Ease, SNAP};
 use crate::font::Font;
 use crate::num::{self, fd, fl, narrow, wide};
-use crate::paint::{cell, clampf, cos, gray, hash, sin, Canvas, Color, Paint, Path, IDENTITY, PI};
+use crate::paint::{cell, clampf, cos, gray, hash, sin, Canvas, Color, Paint, Path, Seg, IDENTITY, PI};
 
-pub const PROPS: [&str; 41] = [
+pub const PROPS: [&str; 42] = [
     "x", "y", "x2", "y2", "w", "h", "r", "width", "size", "scale", "rotate", "opacity", "blur", "tracking",
     "radius", "sweep", "angle", "draw", "stagger", "rise", "ldur", "lstart", "reveal", "fill", "from", "to",
     "align", "stroke", "px", "py", "value", "n", "cols", "dx", "dy", "dt", "reach", "life", "inner", "outer", "len",
+    "decimals",
 ];
 const X: usize = 0;
 const Y: usize = 1;
@@ -54,9 +55,10 @@ const LIFE: usize = 37;
 const INNER: usize = 38;
 const OUTER: usize = 39;
 const LEN: usize = 40;
-const COUNT: usize = 41;
+const DECIMALS: usize = 41;
+const COUNT: usize = 42;
 
-pub const KINDS: [&str; 9] = ["text", "rect", "circle", "ring", "line", "group", "repeat", "burst", "rays"];
+pub const KINDS: [&str; 10] = ["text", "rect", "circle", "ring", "line", "group", "repeat", "burst", "rays", "poly"];
 pub const TEXT: usize = 0;
 const RECT: usize = 1;
 const CIRCLE: usize = 2;
@@ -66,6 +68,7 @@ const GROUP: usize = 5;
 const REPEAT: usize = 6;
 const BURST: usize = 7;
 const RAYS: usize = 8;
+const POLY: usize = 9;
 
 /// A default that depends on the `video` line, resolved after parsing.
 const UNSET: f64 = 1.0e15;
@@ -103,6 +106,8 @@ pub struct Track {
     ease: Ease,
     /// Inside a `repeat`, this track's own delay per copy, if it has one.
     dt: Option<f64>,
+    /// Where it was written ("line 12", or "line 3 (in parts.af)"), for warnings.
+    at: String,
 }
 
 #[derive(Drop)]
@@ -119,6 +124,12 @@ pub struct Node {
     lease: Ease,
     /// `align=num`: digits share one width so counters don't jitter.
     tabular: bool,
+    /// A `poly`'s outline, relative to its x, y, built once at parse time,
+    /// and its box as width, height and center (for a linear gradient).
+    shape: Path,
+    span: (f32, f32, f32, f32),
+    /// Where it was written, for warnings.
+    at: String,
     children: Vec<usize>,
 }
 
@@ -172,6 +183,14 @@ fn tick_boundary(ticks: f64, scale: f64) -> f64 {
 }
 
 impl Sfx {
+    /// Length of one voice. Typing and bed use an end time instead.
+    pub fn voice_len(&self) -> f64 {
+        if self.len > 0.0 { return self.len; }
+        // boom, hit, tick, pluck, whoosh, rise (see SOUNDS below).
+        let defaults = [1.6, 0.35, 0.03, 0.9, 0.6, 1.2];
+        defaults[self.kind]
+    }
+
     pub fn typing_step(&self) -> f64 {
         if self.len > 0.0 { self.len } else { 0.055 }
     }
@@ -183,6 +202,18 @@ impl Sfx {
             return self.at;
         }
         let step = self.typing_step();
+        // Use a common decimal unit when both inputs round-trip as integers.
+        // Computing the remainder before division keeps distant starts from
+        // shifting the phase, including at an exclusive endpoint.
+        let mut unit = 1.0;
+        while unit <= 1.0e15 && -self.at * unit <= 1.0e15 && step * unit <= 1.0e15 {
+            let a = num::int(-self.at * unit);
+            let b = num::int(step * unit);
+            if b > 0 && num::di(a) / unit == -self.at && num::di(b) / unit == step {
+                return num::di((b - a % b) % b) / unit;
+            }
+            unit = unit * 10.0;
+        }
         let before = -self.at / step;
         let skipped = tick_boundary(before, before);
         let phase = num::ceil(skipped) - skipped;
@@ -192,9 +223,11 @@ impl Sfx {
     /// Number of ticks in the half-open interval actually rendered.
     pub fn typing_count(&self, duration: f64) -> f64 {
         let end = if self.to < 0.0 || self.to > duration { duration } else { self.to };
-        let span = end - self.typing_start();
+        let start = self.typing_start();
+        let span = end - start;
         let step = self.typing_step();
-        if span <= 0.0 { 0.0 } else { num::ceil(tick_boundary(span / step, end / step)) }
+        if span <= 0.0 { return 0.0; }
+        num::ceil(tick_boundary(span / step, end / step))
     }
 }
 
@@ -219,6 +252,12 @@ pub struct Scene {
     pub audio: Vec<Audio>,
     pub sfx: Vec<Sfx>,
     pub clips: Vec<Clip>,
+    /// The line being parsed, as warnings name it.
+    here: String,
+    /// Where each audio, sfx and clip line was written, for warnings.
+    audio_at: Vec<String>,
+    sfx_at: Vec<String>,
+    clip_at: Vec<String>,
 }
 
 impl Scene {
@@ -367,9 +406,13 @@ pub fn parse(src: &str, dir: &str) -> Result<Scene, String> {
         audio: Vec::new(),
         sfx: Vec::new(),
         clips: Vec::new(),
+        here: String::new(),
+        audio_at: Vec::new(),
+        sfx_at: Vec::new(),
+        clip_at: Vec::new(),
     };
     let mut open: Vec<usize> = Vec::new();
-    lines(&mut s, &mut open, src, dir, 0)?;
+    lines(&mut s, &mut open, src, dir, 0, "")?;
     // Only now is the duration known: an sfx can precede the video header.
     let mut k = 0;
     while k < s.sfx.len() {
@@ -407,7 +450,7 @@ fn line_err(depth: u32, n: usize, detail: String) -> String {
     format!("line {}: {}", n, detail)
 }
 
-fn lines(s: &mut Scene, open: &mut Vec<usize>, src: &str, dir: &str, depth: u32) -> Result<(), String> {
+fn lines(s: &mut Scene, open: &mut Vec<usize>, src: &str, dir: &str, depth: u32, file: &str) -> Result<(), String> {
     let mut n = 0;
     for raw in src.lines() {
         n += 1;
@@ -458,12 +501,13 @@ fn lines(s: &mut Scene, open: &mut Vec<usize>, src: &str, dir: &str, depth: u32)
                 Some(i) => String::from(&p[..i]),
                 None => String::new(),
             };
-            if let Err(e) = lines(s, open, &shifted, &subdir, depth + 1) {
+            if let Err(e) = lines(s, open, &shifted, &subdir, depth + 1, &p) {
                 // `e` is `line N` from inside this file, with none of that line's text.
                 return Err(format!("{} (in {})", e, p));
             }
             continue;
         }
+        s.here = if file == "" { format!("line {}", n) } else { format!("line {} (in {})", n, file) };
         if let Err(e) = line(s, open, raw, dir) {
             return Err(line_err(depth, n, e));
         }
@@ -526,6 +570,7 @@ fn line(s: &mut Scene, open: &mut Vec<usize>, raw: &str, dir: &str) -> Result<()
             i += 1;
         }
         s.audio.push(a);
+        s.audio_at.push(s.here.clone());
         return Ok(());
     }
     if head == "sfx" {
@@ -568,6 +613,7 @@ fn line(s: &mut Scene, open: &mut Vec<usize>, raw: &str, dir: &str) -> Result<()
             return Err(String::from("clip times are seconds from 0, and to= comes after from="));
         }
         s.clips.push(c);
+        s.clip_at.push(s.here.clone());
         return Ok(());
     }
     if let Some(kind) = index_of(&KINDS, head) {
@@ -670,6 +716,7 @@ fn sfx(s: &mut Scene, t: &Vec<String>) -> Result<(), String> {
         i += 1;
     }
     s.sfx.push(x);
+    s.sfx_at.push(s.here.clone());
     Ok(())
 }
 
@@ -694,6 +741,9 @@ fn element(s: &mut Scene, open: &mut Vec<usize>, t: &Vec<String>, kind: usize, i
         grad: None,
         lease: SNAP,
         tabular: false,
+        shape: Path::new(),
+        span: (0.0, 0.0, 0.0, 0.0),
+        at: s.here.clone(),
         children: Vec::new(),
     };
     if kind == GROUP {
@@ -715,6 +765,45 @@ fn element(s: &mut Scene, open: &mut Vec<usize>, t: &Vec<String>, kind: usize, i
             return Err(String::from("text needs a font: add `font main=path/to/font.ttf` above it"));
         }
         n.text = t[1].clone();
+        i = 2;
+    }
+    if kind == POLY {
+        let usage = "poly needs its corners: poly \"0,0 120,0 60,90\" (x,y pairs, relative to x= y=)";
+        if t.len() < 2 {
+            return Err(String::from(usage));
+        }
+        let spaced = t[1].replace("\t", " ").replace("\n", " ");
+        let parts: Vec<&str> = spaced.split(" ").collect();
+        let mut pts: Vec<f32> = Vec::new();
+        let mut k = 0;
+        while k < parts.len() {
+            if parts[k] != "" {
+                let xy: Vec<&str> = parts[k].split(",").collect();
+                if xy.len() != 2 || xy[0] == "" || xy[1] == "" {
+                    return Err(String::from(usage));
+                }
+                pts.push(narrow(num(xy[0], "a poly corner")?));
+                pts.push(narrow(num(xy[1], "a poly corner")?));
+            }
+            k += 1;
+        }
+        if pts.len() < 6 {
+            return Err(String::from(usage));
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (pts[0], pts[1], pts[0], pts[1]);
+        n.shape.add(Seg::Move(pts[0], pts[1]));
+        let mut k = 2;
+        while k + 1 < pts.len() {
+            let (px, py) = (pts[k], pts[k + 1]);
+            n.shape.add(Seg::Line(px, py));
+            if px < x0 { x0 = px; }
+            if px > x1 { x1 = px; }
+            if py < y0 { y0 = py; }
+            if py > y1 { y1 = py; }
+            k += 2;
+        }
+        n.shape.add(Seg::Close);
+        n.span = (x1 - x0, y1 - y0, (x0 + x1) / 2.0, (y0 + y1) / 2.0);
         i = 2;
     }
     while i < t.len() {
@@ -788,7 +877,7 @@ fn track(s: &mut Scene, t: &Vec<String>, p: usize, indent: usize) -> Result<(), 
     if last == 0 || indent <= s.nodes[last - 1].indent {
         return Err(format!("indent the `{}` keyframes under an element", t[0]));
     }
-    let mut tr = Track { keys: Vec::new(), ease: ease::LINEAR, dt: None };
+    let mut tr = Track { keys: Vec::new(), ease: ease::LINEAR, dt: None, at: s.here.clone() };
     let mut i = 1;
     while i < t.len() {
         let a = t[i].as_str();
@@ -855,6 +944,46 @@ impl Node {
     }
     fn f(&self, p: usize, w: When) -> f32 {
         narrow(self.val(p, w))
+    }
+    /// Whether property `p` has a track.
+    fn moves(&self, p: usize) -> bool {
+        match &self.tracks[p] {
+            Some(tr) => tr.keys.len() > 0,
+            None => false,
+        }
+    }
+    /// Conservative limits for the scene checker. A track replaces the base.
+    fn bounds(&self, p: usize) -> (f64, f64) {
+        match &self.tracks[p] {
+            Some(tr) => {
+                // Back and elastic can overshoot by just over 10% and 37%
+                // respectively. In-out applies its curve to two half steps.
+                let extra = match tr.ease.curve {
+                    ease::Curve::Back => 0.101,
+                    ease::Curve::Elastic => 0.374,
+                    _ => 0.0,
+                };
+                let (before, after) = match tr.ease.side {
+                    ease::Side::In => (extra, 0.0),
+                    ease::Side::Out => (0.0, extra),
+                    ease::Side::Both => (extra * 0.5, extra * 0.5),
+                };
+                let (mut low, mut high) = (tr.keys[1], tr.keys[1]);
+                let mut k = 3;
+                while k < tr.keys.len() {
+                    let (a, b) = (tr.keys[k - 2], tr.keys[k]);
+                    let x = a - (b - a) * before;
+                    let y = b + (b - a) * after;
+                    if x < low { low = x; }
+                    if x > high { high = x; }
+                    if y < low { low = y; }
+                    if y > high { high = y; }
+                    k += 2;
+                }
+                (low, high)
+            }
+            None => (self.base[p], self.base[p]),
+        }
     }
 }
 
@@ -940,6 +1069,9 @@ fn node(s: &Scene, c: &mut Canvas, i: usize, w: When) {
             let (gw, gh) = (if absf(fx) > lw { absf(fx) } else { lw }, if absf(fy) > lw { absf(fy) } else { lw });
             c.fill(&Path::line(0.0, 0.0, fx * d, fy * d, lw), paint_at(n, w, gw, gh, fx / 2.0, fy / 2.0));
         }
+    } else if n.kind == POLY {
+        let (bw, bh, ox, oy) = n.span;
+        c.fill(&n.shape, paint_at(n, w, bw, bh, ox, oy));
     } else if n.kind == TEXT {
         mask = text(s, c, n, w, reveal);
     } else if n.kind == BURST {
@@ -997,19 +1129,28 @@ fn tint(n: &Node, w: When, k: f32) -> Paint {
     Paint::Solid(Color { r: c.r * k, g: c.g * k, b: c.b * k })
 }
 
+fn shown_text(n: &Node, w: When) -> String {
+    if n.text.contains("{}") {
+        let v = n.val(VALUE, w);
+        let places = num::cell(n.val(DECIMALS, w), 6);
+        if places == 0 {
+            let r = num::int(v);
+            n.text.replace("{}", &format!("{}", r))
+        } else {
+            n.text.replace("{}", &num::fixed(v, places))
+        }
+    } else {
+        n.text.clone()
+    }
+}
+
 /// Draws text centered on its cap height; lines split by \n stack 1.2 sizes
 /// apart, each aligned on its own, the block centered on y. Gives the path
 /// that `reveal` masks with.
 fn text(s: &Scene, c: &mut Canvas, n: &Node, w: When, reveal: f32) -> Path {
     let font = &s.fonts[n.font];
     let size = n.f(SIZE, w);
-    let shown = if n.text.contains("{}") {
-        let v = n.val(VALUE, w);
-        let r = num::int(v);
-        n.text.replace("{}", &format!("{}", r))
-    } else {
-        n.text.clone()
-    };
+    let shown = shown_text(n, w);
     let (tracking, align) = (n.f(TRACKING, w), n.f(ALIGN, w));
     let pitch = size * 1.2;
     // Every glyph's x, and with more than one line its line's y offset. One
@@ -1148,5 +1289,170 @@ fn rays(c: &mut Canvas, n: &Node, w: When) {
             c.opacity = saved;
         }
         i += 1;
+    }
+}
+
+/// Mistakes `check` can be sure of without rendering, each naming its line:
+/// elements never shown, keyframes after the end, characters the font lacks,
+/// text wider than the frame, and sounds or footage that start or run past
+/// the end. Anything that depends on animation is left to `sheet`.
+pub fn warnings(s: &Scene) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < s.roots.len() {
+        warn(s, s.roots[i], false, true, 0.0, s.duration, &mut out);
+        i += 1;
+    }
+    let end = num::show(s.duration);
+    let mut k = 0;
+    while k < s.sfx.len() {
+        let x = s.sfx[k];
+        let until = if x.kind < 6 { x.at + x.voice_len() } else { x.to };
+        if x.at >= s.duration {
+            out.push(format!("{}: sfx {} at {} s starts after the video ends ({} s)", s.sfx_at[k], SOUNDS[x.kind], num::show(x.at), end));
+        } else if until > s.duration + 0.0005 {
+            out.push(format!("{}: sfx {} runs to {} s, past the video's end ({} s): the rest is cut", s.sfx_at[k], SOUNDS[x.kind], num::show(until), end));
+        }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < s.audio.len() {
+        if s.audio[k].at >= s.duration {
+            out.push(format!("{}: audio {} at {} s starts after the video ends ({} s)", s.audio_at[k], s.audio[k].path, num::show(s.audio[k].at), end));
+        }
+        k += 1;
+    }
+    let mut k = 0;
+    while k < s.clips.len() {
+        let c = &s.clips[k];
+        if c.at >= s.duration {
+            out.push(format!("{}: clip {} at {} s starts after the video ends ({} s)", s.clip_at[k], c.path, num::show(c.at), end));
+        } else if let Some(e) = c.end() {
+            if e > s.duration + 0.0005 {
+                out.push(format!("{}: clip {} runs to {} s, past the video's end ({} s): the rest is cut", s.clip_at[k], c.path, num::show(e), end));
+            }
+        }
+        k += 1;
+    }
+    out
+}
+
+/// `warnings` for one element and its children. Inside a `repeat`, copies
+/// start later (or earlier), so times there are not checked against the end.
+fn warn(s: &Scene, i: usize, in_repeat: bool, top: bool, from: f64, to: f64, out: &mut Vec<String>) {
+    let n = &s.nodes[i];
+    // Intersect fixed bounds with the enclosing groups. Repeat copies use
+    // their own local time, so the parent's interval doesn't apply there.
+    let start = if !n.moves(FROM) && n.base[FROM] > from { n.base[FROM] } else { from };
+    let stop = if !n.moves(TO) && n.base[TO] < to { n.base[TO] } else { to };
+    if !n.moves(FROM) && !n.moves(TO) && n.base[FROM] >= n.base[TO] {
+        out.push(format!("{}: never shown: it starts at {} s and ends at {} s", n.at, num::show(n.base[FROM]), num::show(n.base[TO])));
+    } else if !in_repeat && !n.moves(TO) && n.base[TO] <= 0.0 {
+        out.push(format!("{}: never shown: it ends at {} s, at or before the start of the video", n.at, num::show(n.base[TO])));
+    } else if !in_repeat && !n.moves(FROM) && n.base[FROM] >= s.duration {
+        out.push(format!("{}: never shown: it starts at {} s, after the video ends ({} s)", n.at, num::show(n.base[FROM]), num::show(s.duration)));
+    } else if !in_repeat && from < to && start >= stop {
+        out.push(format!("{}: never shown: outside the enclosing group's interval ({} to {} s)", n.at, num::show(from), num::show(to)));
+    }
+    if !in_repeat {
+        let mut p = 0;
+        while p < COUNT {
+            match &n.tracks[p] {
+                Some(tr) => {
+                    let last = tr.keys[tr.keys.len() - 2];
+                    if last > s.duration {
+                        out.push(format!(
+                            "{}: its last `{}` keyframe is at {} s, after the video ends ({} s)",
+                            tr.at,
+                            PROPS[p],
+                            num::show(last),
+                            num::show(s.duration)
+                        ));
+                    }
+                }
+                None => {}
+            }
+            p += 1;
+        }
+    }
+    if n.kind == TEXT {
+        let font = &s.fonts[n.font];
+        let (low, high) = n.bounds(VALUE);
+        let (fewest, most) = n.bounds(DECIMALS);
+        let changing = n.text.contains("{}") && (low != high || fewest != most);
+        let mut chars = if changing {
+            n.text.replace("{}", "")
+        } else {
+            shown_text(n, When { t: 0.0, copy: 0.0, dt: 0.0 })
+        };
+        if changing {
+            chars.push_str("0123456789");
+            if most >= 1.0 {
+                chars.push('.');
+            }
+            if low < 0.0 {
+                chars.push('-');
+            }
+        }
+        // Up to 8 missing characters, each once, space separated.
+        let (mut list, mut missing) = (String::new(), 0);
+        for ch in chars.chars() {
+            if (ch as u32) >= 32 && missing < 8 && font.glyph(ch) == 0 {
+                let mut seen = false;
+                for m in list.chars() {
+                    if m == ch {
+                        seen = true;
+                    }
+                }
+                if !seen {
+                    if missing > 0 {
+                        list.push(' ');
+                    }
+                    list.push(ch);
+                    missing += 1;
+                }
+            }
+        }
+        if missing > 0 && changing {
+            // Animated counters need not visit every possible digit.
+            out.push(format!("{}: the font lacks {}. This counter may show boxes if it uses those characters", n.at, list));
+        } else if missing > 0 {
+            out.push(format!("{}: the font has no glyph for {} (drawn as boxes); use another font or other characters", n.at, list));
+        }
+        // Text wider than the frame, when nothing about its size or place moves.
+        let (_, reveal) = n.bounds(REVEAL);
+        if top && !changing && !n.moves(X) && !n.moves(SIZE) && !n.moves(SCALE) && !n.moves(TRACKING) && !n.moves(ALIGN) && !n.moves(ROTATE) && n.base[ROTATE] == 0.0
+            && reveal >= 0.999
+        {
+            let (size, sc) = (narrow(n.base[SIZE]), narrow(n.base[SCALE]));
+            let parts: Vec<&str> = chars.split("\n").collect();
+            let mut widest = 0.0f32;
+            let mut k = 0;
+            while k < parts.len() {
+                let (_, _, width) = font.layout(parts[k], size, narrow(n.base[TRACKING]), n.tabular);
+                if width > widest {
+                    widest = width;
+                }
+                k += 1;
+            }
+            let a = narrow(n.base[X]) - widest * narrow(n.base[ALIGN]) * sc;
+            let b = a + widest * sc;
+            let (left, right) = if a < b { (a, b) } else { (b, a) };
+            if left < -0.5 || right > fl(s.width) + 0.5 {
+                out.push(format!(
+                    "{}: the text runs off the frame: it spans x {} to {} on a video {} px wide",
+                    n.at,
+                    num::show(wide(left)),
+                    num::show(wide(right)),
+                    s.width
+                ));
+            }
+        }
+    }
+    let inside = in_repeat || n.kind == REPEAT;
+    let mut k = 0;
+    while k < n.children.len() {
+        warn(s, n.children[k], inside, false, start, stop, out);
+        k += 1;
     }
 }

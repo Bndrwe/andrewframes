@@ -1,4 +1,5 @@
-# A counter that climbs without jitter (align=num) while a gradient ring fills.
+# A counter that climbs without jitter (align=num) while a gradient ring fills,
+# and a speed readout with one decimal (decimals=1).
 video 1080x1080 fps=30 duration=4 bg=#0b0b10
 font bold=../assets/fonts/InterDisplay-Bold.ttf
 sfx rise at=0 len=2.2 gain=0.5
@@ -10,4 +11,7 @@ ring x=540 y=540 r=300 width=18 grad=linear,#77ccff,#cc77ff,90
 text "{}%" font=bold size=200 align=num x=540 y=530 value=0
   value 0:0 2.2:100 outexpo
 text "uploaded" font=bold size=48 x=540 y=690 fill=#8888a0
+  opacity 2.2:0 2.6:1
+text "{} MB/s" font=bold size=40 align=num x=540 y=760 value=0 decimals=1 fill=#8888a0
+  value 0:0 2.2:48.6 outexpo
   opacity 2.2:0 2.6:1
