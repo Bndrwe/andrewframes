@@ -387,6 +387,17 @@ beat_pixel() { ffmpeg -v error -i "$1" -vf 'crop=1:1:36:36,format=gray' -f rawvi
 dark=$(beat_pixel "$t/beat-0.png")
 light=$(beat_pixel "$t/beat-1.png")
 [ "${dark:-255}" -lt 30 ] && [ "${light:-0}" -gt 200 ] && ok "sheet samples the requested beat" || no "wrong beat ($dark, $light)"
+# Tile 0 of 16 on a 30 fps, 8 s film samples 0.25 s, which is not a frame time.
+# Unscoped sheet uses floor(0.25*30)=7 (t=7/30, rect still hidden). Rounding
+# with +0.5 would pick frame 8 (t=8/30, rect shown). Ranged sheet must match.
+printf 'video 64x64 fps=30 duration=8 gray bg=#000\nrect x=32 y=32 w=56 h=56 fill=1 from=0.25\n' > "$t/sheet-floor.af"
+"$af" sheet "$t/sheet-floor.af" "$t/sheet-full.png" 16 || no "unscoped sheet for floor index"
+"$af" sheet "$t/sheet-floor.af" "$t/sheet-ranged.png" 16 0 8 || no "ranged sheet for floor index"
+full0=$(beat_pixel "$t/sheet-full.png")
+range0=$(beat_pixel "$t/sheet-ranged.png")
+cmp -s "$t/sheet-full.png" "$t/sheet-ranged.png" && [ "${full0:-255}" -lt 30 ] && [ "${range0:-255}" -lt 30 ] &&
+  ok "ranged sheet uses the same floor frame as unscoped sheet" ||
+  no "ranged sheet frame index ($full0 vs $range0)"
 
 # Render a short scene to MP4.
 cat > "$t/short.af" <<AF

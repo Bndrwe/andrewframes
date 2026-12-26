@@ -1429,7 +1429,7 @@ fn warn(s: &Scene, i: usize, in_repeat: bool, top: bool, from: f64, to: f64, out
             let mut widest = 0.0f32;
             let mut k = 0;
             while k < parts.len() {
-                let (_, _, width) = font.layout(parts[k], size, narrow(n.base[TRACKING]), n.tabular);
+                let (_, _, width, _) = font.layout(parts[k], size, narrow(n.base[TRACKING]), n.tabular);
                 if width > widest {
                     widest = width;
                 }

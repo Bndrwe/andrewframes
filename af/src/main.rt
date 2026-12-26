@@ -350,7 +350,8 @@ fn sheet(s: &Scene, args: &Vec<String>) -> Result<(), String> {
                     let at = i + j;
                     scope.spawn(move || {
                         let index = if ranged {
-                            frame_at(s, t0 + (fd(at) + 0.5) / fd(n) * (t1 - t0))
+                            // Same floor index as the unscoped sheet: floor(sample_time * fps).
+                            num::cell((t0 + (fd(at) + 0.5) / fd(n) * (t1 - t0)) * fd(s.fps as usize), 10000000) as u32
                         } else {
                             num::cell((fd(at) + 0.5) / fd(n) * fd(total as usize), 10000000) as u32
                         };
