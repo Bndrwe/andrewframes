@@ -49,30 +49,31 @@ for n in ('Black', 'Bold', 'Medium'):
 add('')
 
 # ---------------------------------------------------------------- sound
+# music.wav (music.py) is the bed; the effects sit on top of it, quietly, and
+# the plucks are in the music's key.
+add('audio music.wav at=0 volume=1.3')
 for line in [
-    'sfx bed at=0 to=31 f=55 gain=0.55',
-    'sfx rise at=0 f=90 len=1.0 gain=0.5',
-    'sfx boom at=0.95 gain=0.9',
-    'sfx whoosh at=2.85 len=0.4 gain=0.6',
-    'sfx typing at=3.35 to=4.15 len=0.05 gain=0.5',
-    'sfx whoosh at=5.55 len=0.35 gain=0.5 f=-1',
-    'sfx hit at=6.9 gain=0.4', 'sfx hit at=7.15 gain=0.4', 'sfx hit at=7.4 gain=0.4',
-    'sfx hit at=7.65 gain=0.4', 'sfx hit at=7.9 gain=0.45',
-    'sfx whoosh at=9.0 len=0.5 gain=0.7 f=-1',
-    'sfx boom at=9.7 gain=1.0',
-    'sfx whoosh at=11.2 len=0.4 gain=0.6',
-    'sfx typing at=12.0 to=13.6 len=0.055 gain=0.55',
-    'sfx tick at=14.3 gain=0.9', 'sfx pluck at=14.6 f=1320 gain=0.4',
-    'sfx rise at=14.9 f=110 len=1.0 gain=0.6',
-    'sfx boom at=15.75 gain=0.9', 'sfx hit at=15.75 gain=0.5',
-    'sfx whoosh at=18.2 len=0.4 gain=0.6',
-    'sfx hit at=18.55 gain=0.6', 'sfx rise at=18.55 f=200 len=1.1 gain=0.35',
-    'sfx hit at=20.55 gain=0.6', 'sfx rise at=20.55 f=240 len=1.1 gain=0.35',
-    'sfx hit at=22.55 gain=0.6',
-    'sfx whoosh at=24.4 len=0.5 gain=0.7',
-    'sfx boom at=24.75 gain=0.9',
-    'sfx whoosh at=28.0 len=0.4 gain=0.6 f=-1',
-    'sfx pluck at=28.45 f=660 gain=0.5', 'sfx pluck at=28.75 f=990 gain=0.4',
+    *[f'sfx tick at={0.47 + 0.11 * k:.2f} gain=0.5' for k in range(6)],  # letters land
+    'sfx pluck at=1.6 f=1046 len=1.2 gain=0.1',                         # the spark
+    'sfx whoosh at=2.85 len=0.4 gain=0.25',
+    'sfx typing at=3.35 to=4.15 len=0.05 gain=0.3',
+    *[f'sfx tick at={5.6 + 0.08 * k:.2f} gain=0.35' for k in range(5)],  # scramble
+    *[f'sfx tick at={7.05 + 0.25 * k:.2f} gain=0.45' for k in range(5)], # cards land
+    'sfx whoosh at=9.0 len=0.5 gain=0.3 f=-1',
+    'sfx boom at=9.6 f=50 len=1.4 gain=0.45',                           # the drop
+    'sfx whoosh at=11.2 len=0.4 gain=0.25',
+    'sfx typing at=12.0 to=13.6 len=0.055 gain=0.3',
+    'sfx tick at=14.3 gain=0.6', 'sfx pluck at=14.6 f=1318 len=0.9 gain=0.14',
+    'sfx rise at=14.9 f=120 len=1.0 gain=0.18',
+    'sfx boom at=15.75 f=52 len=1.2 gain=0.4',
+    'sfx whoosh at=18.2 len=0.4 gain=0.25',
+    'sfx pluck at=18.55 f=784 gain=0.14', 'sfx typing at=18.55 to=19.4 len=0.04 gain=0.14',
+    'sfx pluck at=20.55 f=880 gain=0.14', 'sfx typing at=20.55 to=21.4 len=0.04 gain=0.14',
+    'sfx pluck at=22.55 f=659 gain=0.14', 'sfx typing at=22.55 to=23.4 len=0.04 gain=0.14',
+    'sfx whoosh at=24.4 len=0.5 gain=0.3',
+    'sfx boom at=24.75 f=55 len=1.2 gain=0.35',
+    'sfx whoosh at=28.0 len=0.4 gain=0.25 f=-1',
+    'sfx pluck at=28.45 f=523 len=1.4 gain=0.18', 'sfx pluck at=28.75 f=784 len=1.4 gain=0.15',
 ]:
     add(line)
 add('')

@@ -482,7 +482,9 @@ fn ffmpeg(s: &Scene, out: &str) -> Result<(), String> {
         "0:v"
     };
     if sounds.len() > 0 {
-        graph.push_str(&format!("{}amix=inputs={}:normalize=0,alimiter=limit=0.95[out];", sounds.concat(), sounds.len()));
+        // Peaks stop at -1 dBFS, since AAC overshoots a limit closer to 0. level=0: by
+        // default alimiter raises its output back to 0 dB, which undoes the limit.
+        graph.push_str(&format!("{}amix=inputs={}:normalize=0,alimiter=limit=0.89:level=0[out];", sounds.concat(), sounds.len()));
     }
     if graph.len() > 0 {
         graph.pop();
