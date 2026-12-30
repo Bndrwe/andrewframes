@@ -83,6 +83,7 @@ Defaults: `w=h=100 r=50 width=4 size=100 scale=1 opacity=1 sweep=360 draw=1 reve
 - Text with `\n` in it stacks lines 1.2 sizes apart, each aligned on its own, the block centered on `y`.
 - A linear `grad` spans the element's own box: a rect or circle, the text's lines, or the box around a line (set the angle along the line, e.g. `90` for a horizontal one, to run end to end). A radial `grad` is centered on the element's x, y plus its `cx, cy`.
 - `stroke=W` outlines a rect or circle instead of filling it.
+- `tracking` is extra space between letters, in multiples of the size: `tracking=0.1` adds a tenth of `size` after each letter.
 - `reveal` 0..1 wipes text or a rect in from the left.
 - `blur` in pixels. It costs a layer, so animate it rather than leaving it on.
 - `value` with `{}` in the text: `text "{} fps" value=0` and a track `value 0:0 2:120` counts up.

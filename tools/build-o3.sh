@@ -43,6 +43,10 @@ source_step() { # NAME ROOT STEP DEPS..
   step "$name" "$kind" "${options[@]}" "$file"
 }
 
+# The library crates are cached between builds; af is always rebuilt, since its
+# source is what changes.
+rm -f "$out"/af.*
+
 echo "bodies and interfaces" >&2
 for c in "${crates[@]}"; do
   set -- $c
