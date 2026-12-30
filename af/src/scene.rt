@@ -8,11 +8,11 @@ use crate::font::Font;
 use crate::num::{self, fd, fl, narrow, wide};
 use crate::paint::{cell, clampf, cos, gray, hash, sin, Canvas, Color, Paint, Path, Seg, IDENTITY, PI};
 
-pub const PROPS: [&str; 42] = [
+pub const PROPS: [&str; 43] = [
     "x", "y", "x2", "y2", "w", "h", "r", "width", "size", "scale", "rotate", "opacity", "blur", "tracking",
     "radius", "sweep", "angle", "draw", "stagger", "rise", "ldur", "lstart", "reveal", "fill", "from", "to",
     "align", "stroke", "px", "py", "value", "n", "cols", "dx", "dy", "dt", "reach", "life", "inner", "outer", "len",
-    "decimals",
+    "decimals", "cap",
 ];
 const X: usize = 0;
 const Y: usize = 1;
@@ -56,7 +56,8 @@ const INNER: usize = 38;
 const OUTER: usize = 39;
 const LEN: usize = 40;
 const DECIMALS: usize = 41;
-const COUNT: usize = 42;
+const CAP: usize = 42;
+const COUNT: usize = 43;
 
 pub const KINDS: [&str; 10] = ["text", "rect", "circle", "ring", "line", "group", "repeat", "burst", "rays", "poly"];
 pub const TEXT: usize = 0;
@@ -245,6 +246,10 @@ pub struct Scene {
     pub grain: f32,
     pub vignette: f32,
     pub bg: Color,
+    /// x264 CRF for `af ffmpeg` / `af mp4`. Default 16, the previous fixed value.
+    pub crf: f64,
+    /// x264 preset for `af ffmpeg` / `af mp4`. Default `faster`.
+    pub preset: String,
     pub fonts: Vec<Font>,
     names: Vec<String>,
     pub nodes: Vec<Node>,
@@ -399,6 +404,8 @@ pub fn parse(src: &str, dir: &str) -> Result<Scene, String> {
         grain: 0.0,
         vignette: 0.0,
         bg: gray(0.0),
+        crf: 16.0,
+        preset: String::from("faster"),
         fonts: Vec::new(),
         names: Vec::new(),
         nodes: Vec::new(),
@@ -674,8 +681,16 @@ fn video(s: &mut Scene, t: &Vec<String>) -> Result<(), String> {
             s.vignette = narrow(num(v, "vignette")?);
         } else if k == "bg" {
             s.bg = color(v)?;
+        } else if k == "crf" {
+            s.crf = ease::clamp(num(v, "crf")?, 0.0, 51.0);
+        } else if k == "preset" {
+            let ok = v == "ultrafast" || v == "superfast" || v == "veryfast" || v == "faster" || v == "fast" || v == "medium" || v == "slow" || v == "slower" || v == "veryslow";
+            if !ok {
+                return Err(format!("preset is an x264 preset, got `{}`", v));
+            }
+            s.preset = String::from(v);
         } else {
-            return Err(format!("video has no `{}` (WxH fps duration motionblur shutter grain vignette bg gray)", k));
+            return Err(format!("video has no `{}` (WxH fps duration motionblur shutter grain vignette bg gray crf preset)", k));
         }
     }
     Ok(())
@@ -1067,7 +1082,8 @@ fn node(s: &Scene, c: &mut Canvas, i: usize, w: When) {
             let (fx, fy, lw) = (n.f(X2, w) - x, n.f(Y2, w) - y, n.f(WIDTH, w));
             // A gradient spans the whole line, so `draw` uncovers it rather than squeezing it.
             let (gw, gh) = (if absf(fx) > lw { absf(fx) } else { lw }, if absf(fy) > lw { absf(fy) } else { lw });
-            c.fill(&Path::line(0.0, 0.0, fx * d, fy * d, lw), paint_at(n, w, gw, gh, fx / 2.0, fy / 2.0));
+            let round = n.f(CAP, w) > 0.5;
+            c.fill(&Path::stroke(0.0, 0.0, fx * d, fy * d, lw, round), paint_at(n, w, gw, gh, fx / 2.0, fy / 2.0));
         }
     } else if n.kind == POLY {
         let (bw, bh, ox, oy) = n.span;
@@ -1218,11 +1234,12 @@ fn text(s: &Scene, c: &mut Canvas, n: &Node, w: When, reveal: f32) -> Path {
         if e > 0.001 {
             let y = if rows == 1 { base } else { base + gy[i] };
             let at = IDENTITY.translate(gx[i], y + rise * (1.0 - e)).scale(k, -k);
+            let glyph = c.glyph(n.font, ids[i], font);
             if whole {
-                font.outline(ids[i], &at, &mut all, 0);
+                append_xform(&glyph, &at, &mut all);
             } else {
                 let mut one = Path::new();
-                font.outline(ids[i], &at, &mut one, 0);
+                append_xform(&glyph, &at, &mut one);
                 let saved = c.opacity;
                 c.opacity = saved * e;
                 c.fill(&one, fill);
@@ -1235,6 +1252,36 @@ fn text(s: &Scene, c: &mut Canvas, n: &Node, w: When, reveal: f32) -> Path {
         c.fill(&all, fill);
     }
     Path::rect(x0 - size, top - size * 2.0, (widest + 2.0 * size) * reveal, size * 4.0 + pitch * fl(rows - 1), 0.0)
+}
+
+/// Copies `src` into `out` with every point mapped by `t`.
+fn append_xform(src: &Path, t: &crate::paint::Transform, out: &mut Path) {
+    let mut i = 0;
+    while i < src.segs.len() {
+        match src.segs[i] {
+            Seg::Move(x, y) => {
+                let (a, b) = t.apply(x, y);
+                out.add(Seg::Move(a, b));
+            }
+            Seg::Line(x, y) => {
+                let (a, b) = t.apply(x, y);
+                out.add(Seg::Line(a, b));
+            }
+            Seg::Quad(cx, cy, x, y) => {
+                let (ac, bc) = t.apply(cx, cy);
+                let (a, b) = t.apply(x, y);
+                out.add(Seg::Quad(ac, bc, a, b));
+            }
+            Seg::Cubic(ax, ay, bx, by, x, y) => {
+                let (aax, aay) = t.apply(ax, ay);
+                let (abx, aby) = t.apply(bx, by);
+                let (a, b) = t.apply(x, y);
+                out.add(Seg::Cubic(aax, aay, abx, aby, a, b));
+            }
+            Seg::Close => out.add(Seg::Close),
+        }
+        i += 1;
+    }
 }
 
 /// A uniform number in [0, 1) for particle `i`, draw `j`.

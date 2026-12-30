@@ -17,7 +17,8 @@ circle x=1290 y=579 r=13
 ```sh
 af check hello.af        # {"ok":true,"elements":2,...}
 af still hello.af 1 f.png
-af render hello.af | sh -c "$(af ffmpeg hello.af hello.mp4)"
+af mp4 hello.af hello.mp4
+# or: af render hello.af | sh -c "$(af ffmpeg hello.af hello.mp4)"
 ```
 
 ## Why
@@ -121,7 +122,7 @@ tools/build.sh /path/to/rattle                                   # writes build/
 Rattle targets x86-64 Linux only. On anything else, build the same sources with rustc:
 
 ```sh
-tools/build-rustc.sh    # writes build/af in a few seconds; needs only rustc
+tools/build-rustc.sh    # writes a stripped LTO build/af in a few seconds; needs only rustc
 tools/test.sh           # all passed
 ```
 

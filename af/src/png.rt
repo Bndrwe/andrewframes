@@ -1,5 +1,6 @@
-//! A minimal PNG encoder (stored deflate blocks), so `af still` and `af sheet`
-//! write images any agent or viewer can open without extra tools.
+//! A PNG encoder with Sub filtering and fixed-Huffman deflate, so `af still`
+//! and `af sheet` write compact images any viewer can open without extra tools.
+//! Pixels are unchanged: only the file wrapping is smaller than stored blocks.
 
 fn crc_table() -> Vec<u32> {
     let mut t: Vec<u32> = Vec::new();
@@ -22,7 +23,6 @@ fn chunk(out: &mut Vec<u8>, table: &Vec<u32>, kind: &[u8], data: &[u8]) {
     let start = out.len();
     out.extend_from_slice(kind);
     out.extend_from_slice(data);
-    // Index loops over slices: under stage0, iterators and Vec indexing cost a call a byte.
     let mut c = 0xFFFFFFFFu32;
     {
         let (t, d) = (&table[..], &out[start..]);
@@ -35,6 +35,221 @@ fn chunk(out: &mut Vec<u8>, table: &Vec<u32>, kind: &[u8], data: &[u8]) {
     out.extend_from_slice(&(c ^ 0xFFFFFFFF).to_be_bytes());
 }
 
+fn adler32(data: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    let mut i = 0;
+    while i < data.len() {
+        let end = if data.len() - i > 5552 { i + 5552 } else { data.len() };
+        while i < end {
+            a += data[i] as u32;
+            b += a;
+            i += 1;
+        }
+        a %= 65521;
+        b %= 65521;
+    }
+    (b << 16) | a
+}
+
+/// Bits packed LSB-first, as DEFLATE wants them.
+struct Bits {
+    out: Vec<u8>,
+    acc: u32,
+    n: u32,
+}
+
+impl Bits {
+    fn new() -> Bits {
+        Bits { out: Vec::new(), acc: 0, n: 0 }
+    }
+    fn put(&mut self, v: u32, bits: u32) {
+        self.acc |= v << self.n;
+        self.n += bits;
+        while self.n >= 8 {
+            self.out.push((self.acc & 255) as u8);
+            self.acc >>= 8;
+            self.n -= 8;
+        }
+    }
+    fn finish(mut self) -> Vec<u8> {
+        if self.n > 0 {
+            self.out.push((self.acc & 255) as u8);
+        }
+        self.out
+    }
+}
+
+/// Reverse the low `bits` of `v`, for Huffman codes which are packed MSB-first.
+fn rev(v: u32, bits: u32) -> u32 {
+    let mut x = v;
+    let mut o = 0u32;
+    let mut i = 0;
+    while i < bits {
+        o = (o << 1) | (x & 1);
+        x >>= 1;
+        i += 1;
+    }
+    o
+}
+
+fn put_fixed(bits: &mut Bits, sym: u32) {
+    if sym <= 143 {
+        bits.put(rev(0x30 + sym, 8), 8);
+    } else if sym <= 255 {
+        bits.put(rev(0x190 + (sym - 144), 9), 9);
+    } else if sym <= 279 {
+        bits.put(rev(sym - 256, 7), 7);
+    } else {
+        bits.put(rev(0xC0 + (sym - 280), 8), 8);
+    }
+}
+
+const LEN_BASE: [u32; 29] = [
+    3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
+];
+const LEN_EXTRA: [u32; 29] = [
+    0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+];
+const DIST_BASE: [u32; 30] = [
+    1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145,
+    8193, 12289, 16385, 24577,
+];
+const DIST_EXTRA: [u32; 30] = [
+    0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
+];
+
+fn len_code(len: u32) -> (u32, u32, u32) {
+    let mut i = 0;
+    while i < 28 {
+        if len < LEN_BASE[i + 1] {
+            return (257 + i as u32, LEN_EXTRA[i], len - LEN_BASE[i]);
+        }
+        i += 1;
+    }
+    (285, 0, 0)
+}
+
+fn dist_code(dist: u32) -> (u32, u32, u32) {
+    let mut i = 0;
+    while i < 29 {
+        if dist < DIST_BASE[i + 1] {
+            return (i as u32, DIST_EXTRA[i], dist - DIST_BASE[i]);
+        }
+        i += 1;
+    }
+    (29, DIST_EXTRA[29], dist - DIST_BASE[29])
+}
+
+fn hash3(data: &[u8], i: usize) -> usize {
+    let a = data[i] as u32;
+    let b = data[i + 1] as u32;
+    let c = data[i + 2] as u32;
+    ((a.wrapping_mul(251) ^ b.wrapping_mul(11) ^ c) as usize) & 65535
+}
+
+/// zlib stream: 2-byte header, one or more fixed-Huffman blocks, Adler-32.
+fn deflate(raw: &[u8]) -> Vec<u8> {
+    let mut bits = Bits::new();
+    bits.out.push(0x78);
+    bits.out.push(0x9C);
+    let n = raw.len();
+    let mut head: Vec<i32> = Vec::new();
+    let mut prev: Vec<i32> = Vec::new();
+    let mut i = 0;
+    while i < 65536 {
+        head.push(-1);
+        i += 1;
+    }
+    i = 0;
+    while i < n {
+        prev.push(-1);
+        i += 1;
+    }
+    let mut pos = 0;
+    // Split into blocks so a long film still still fits the 16-bit stored fallback
+    // path of a decoder; 32k symbols is plenty for a 1080p still.
+    while pos < n {
+        let block_end = if n - pos > 1 << 20 { pos + (1 << 20) } else { n };
+        let last = block_end == n;
+        bits.put(if last { 1 } else { 0 }, 1);
+        bits.put(1, 2); // fixed Huffman
+        while pos < block_end {
+            let mut best_len = 0usize;
+            let mut best_dist = 0usize;
+            let max_len = if n - pos < 258 { n - pos } else { 258 };
+            // Distance 1 is common after the Sub filter (runs of equal pixels).
+            if pos > 0 {
+                let mut l = 0;
+                while l < max_len && raw[pos - 1 + l] == raw[pos + l] {
+                    l += 1;
+                }
+                if l >= 3 {
+                    best_len = l;
+                    best_dist = 1;
+                }
+            }
+            if best_len < max_len && pos + 2 < n {
+                let h = hash3(raw, pos);
+                let mut cand = head[h];
+                let mut tries = 0;
+                while cand >= 0 && tries < 16 {
+                    let c = cand as usize;
+                    let dist = pos - c;
+                    if dist > 0 && dist <= 32768 {
+                        let mut l = 0;
+                        while l < max_len && raw[c + l] == raw[pos + l] {
+                            l += 1;
+                        }
+                        if l >= 3 && l > best_len {
+                            best_len = l;
+                            best_dist = dist;
+                            if l == max_len {
+                                break;
+                            }
+                        }
+                    }
+                    cand = prev[c];
+                    tries += 1;
+                }
+            }
+            if best_len >= 3 {
+                let (sym, extra_bits, extra) = len_code(best_len as u32);
+                put_fixed(&mut bits, sym);
+                if extra_bits > 0 {
+                    bits.put(extra, extra_bits);
+                }
+                let (dsym, dbits, dextra) = dist_code(best_dist as u32);
+                bits.put(rev(dsym, 5), 5);
+                if dbits > 0 {
+                    bits.put(dextra, dbits);
+                }
+                let mut k = 0;
+                while k < best_len {
+                    if pos + k + 2 < n {
+                        let h = hash3(raw, pos + k);
+                        prev[pos + k] = head[h];
+                        head[h] = (pos + k) as i32;
+                    }
+                    k += 1;
+                }
+                pos += best_len;
+            } else {
+                put_fixed(&mut bits, raw[pos] as u32);
+                if pos + 2 < n {
+                    let h = hash3(raw, pos);
+                    prev[pos] = head[h];
+                    head[h] = pos as i32;
+                }
+                pos += 1;
+            }
+        }
+        put_fixed(&mut bits, 256);
+    }
+    let mut z = bits.finish();
+    z.extend_from_slice(&adler32(raw).to_be_bytes());
+    z
+}
+
 /// Encode 8-bit pixels (1 = gray, 3 = RGB channels) as a PNG file.
 pub fn encode(w: usize, h: usize, channels: usize, px: &[u8]) -> Vec<u8> {
     let table = crc_table();
@@ -42,37 +257,17 @@ pub fn encode(w: usize, h: usize, channels: usize, px: &[u8]) -> Vec<u8> {
     let row = w * channels;
     let mut y = 0;
     while y < h {
-        raw.push(0);
-        raw.extend_from_slice(&px[y * row..(y + 1) * row]);
+        raw.push(1); // Sub filter: byte minus the same channel of the pixel to the left
+        let start = y * row;
+        let mut x = 0;
+        while x < row {
+            let left = if x >= channels { px[start + x - channels] } else { 0 };
+            raw.push(px[start + x].wrapping_sub(left));
+            x += 1;
+        }
         y += 1;
     }
-    let mut z: Vec<u8> = vec![0x78, 0x01];
-    let mut i = 0;
-    while i < raw.len() {
-        let n = (raw.len() - i).min(65535);
-        z.push(if i + n == raw.len() { 1 } else { 0 });
-        z.extend_from_slice(&(n as u16).to_le_bytes());
-        z.extend_from_slice(&(!(n as u16)).to_le_bytes());
-        z.extend_from_slice(&raw[i..i + n]);
-        i += n;
-    }
-    // Adler-32, reduced once every 5552 bytes, the most that cannot overflow.
-    let (mut a, mut b) = (1u32, 0u32);
-    {
-        let r = &raw[..];
-        let mut i = 0;
-        while i < r.len() {
-            let end = if r.len() - i > 5552 { i + 5552 } else { r.len() };
-            while i < end {
-                a += r[i] as u32;
-                b += a;
-                i += 1;
-            }
-            a %= 65521;
-            b %= 65521;
-        }
-    }
-    z.extend_from_slice(&((b << 16) | a).to_be_bytes());
+    let z = deflate(&raw);
     let mut out: Vec<u8> = vec![0x89, b'P', b'N', b'G', 13, 10, 26, 10];
     let mut ihdr: Vec<u8> = Vec::new();
     ihdr.extend_from_slice(&(w as u32).to_be_bytes());
