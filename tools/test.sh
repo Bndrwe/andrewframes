@@ -429,6 +429,12 @@ else
   echo "skip editing: no ffmpeg"
 fi
 
+# Arabic frames must stay the same as main: outlining with the glyph transform,
+# including composite components and implied TrueType midpoints.
+"$af" render "$root/examples/arabic.af" --to 1 > "$t/arabic.raw" 2>/dev/null
+set -- $(cksum "$t/arabic.raw")
+[ "$1 $2" = "1056463977 186624000" ] && ok "arabic frames match main" || no "arabic frames match main ($1 $2)"
+
 # PNG stills are compressed: smaller than the raw frame, and ffmpeg reads the same pixels.
 printf 'video 64x64 fps=1 duration=1 gray\nrect x=32 y=32 w=40 h=40 fill=1\n' > "$t/png.af"
 "$af" still "$t/png.af" 0 "$t/png.png" >/dev/null

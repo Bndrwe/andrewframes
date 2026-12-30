@@ -1234,12 +1234,11 @@ fn text(s: &Scene, c: &mut Canvas, n: &Node, w: When, reveal: f32) -> Path {
         if e > 0.001 {
             let y = if rows == 1 { base } else { base + gy[i] };
             let at = IDENTITY.translate(gx[i], y + rise * (1.0 - e)).scale(k, -k);
-            let glyph = c.glyph(n.font, ids[i], font);
             if whole {
-                append_xform(&glyph, &at, &mut all);
+                font.outline(ids[i], &at, &mut all, 0);
             } else {
                 let mut one = Path::new();
-                append_xform(&glyph, &at, &mut one);
+                font.outline(ids[i], &at, &mut one, 0);
                 let saved = c.opacity;
                 c.opacity = saved * e;
                 c.fill(&one, fill);
@@ -1252,36 +1251,6 @@ fn text(s: &Scene, c: &mut Canvas, n: &Node, w: When, reveal: f32) -> Path {
         c.fill(&all, fill);
     }
     Path::rect(x0 - size, top - size * 2.0, (widest + 2.0 * size) * reveal, size * 4.0 + pitch * fl(rows - 1), 0.0)
-}
-
-/// Copies `src` into `out` with every point mapped by `t`.
-fn append_xform(src: &Path, t: &crate::paint::Transform, out: &mut Path) {
-    let mut i = 0;
-    while i < src.segs.len() {
-        match src.segs[i] {
-            Seg::Move(x, y) => {
-                let (a, b) = t.apply(x, y);
-                out.add(Seg::Move(a, b));
-            }
-            Seg::Line(x, y) => {
-                let (a, b) = t.apply(x, y);
-                out.add(Seg::Line(a, b));
-            }
-            Seg::Quad(cx, cy, x, y) => {
-                let (ac, bc) = t.apply(cx, cy);
-                let (a, b) = t.apply(x, y);
-                out.add(Seg::Quad(ac, bc, a, b));
-            }
-            Seg::Cubic(ax, ay, bx, by, x, y) => {
-                let (aax, aay) = t.apply(ax, ay);
-                let (abx, aby) = t.apply(bx, by);
-                let (a, b) = t.apply(x, y);
-                out.add(Seg::Cubic(aax, aay, abx, aby, a, b));
-            }
-            Seg::Close => out.add(Seg::Close),
-        }
-        i += 1;
-    }
 }
 
 /// A uniform number in [0, 1) for particle `i`, draw `j`.

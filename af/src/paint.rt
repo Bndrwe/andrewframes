@@ -135,7 +135,7 @@ pub enum Seg {
     Close,
 }
 
-#[derive(Clone, Drop)]
+#[derive(Drop)]
 pub struct Path {
     pub segs: Vec<Seg>,
 }
@@ -396,10 +396,6 @@ pub struct Canvas {
     // Scratch for blur passes, kept between frames so a blurred layer does
     // not allocate a frame-sized buffer each time. Every element used is written first.
     scratch: Vec<f32>,
-    // Glyph outlines in font units, filled on first use of each (font, glyph).
-    glyph_font: Vec<usize>,
-    glyph_id: Vec<u32>,
-    glyph_path: Vec<Path>,
     pub tf: Transform,
     pub opacity: f32,
 }
@@ -420,29 +416,9 @@ impl Canvas {
             blank_of: (0.0, 0.0, 0.0, 0.0),
             cleared: false,
             scratch: Vec::new(),
-            glyph_font: Vec::new(),
-            glyph_id: Vec::new(),
-            glyph_path: Vec::new(),
             tf: IDENTITY,
             opacity: 1.0,
         }
-    }
-
-    /// Font-unit outline of `id`, parsed once per canvas (each render thread).
-    pub fn glyph(&mut self, font_i: usize, id: u32, font: &crate::font::Font) -> Path {
-        let mut i = 0;
-        while i < self.glyph_id.len() {
-            if self.glyph_id[i] == id && self.glyph_font[i] == font_i {
-                return self.glyph_path[i].clone();
-            }
-            i += 1;
-        }
-        let mut p = Path::new();
-        font.outline(id, &IDENTITY, &mut p, 0);
-        self.glyph_font.push(font_i);
-        self.glyph_id.push(id);
-        self.glyph_path.push(p.clone());
-        p
     }
 
     /// Fills with `c` at alpha `a`, premultiplied.
