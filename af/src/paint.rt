@@ -222,19 +222,35 @@ impl Path {
         p
     }
 
-    /// A straight stroke with square ends.
+    /// A straight stroke with square ends. `cap` above 0 adds round caps.
     pub fn line(x0: f32, y0: f32, x1: f32, y1: f32, width: f32) -> Path {
+        Path::stroke(x0, y0, x1, y1, width, false)
+    }
+
+    pub fn stroke(x0: f32, y0: f32, x1: f32, y1: f32, width: f32, round: bool) -> Path {
         let (dx, dy) = (x1 - x0, y1 - y0);
         let len = sqrt(dx * dx + dy * dy);
         let mut p = Path::new();
         if !(len > 0.000001) {
             return p;
         }
-        let (nx, ny) = (-dy / len * width / 2.0, dx / len * width / 2.0);
+        let hw = width / 2.0;
+        let (nx, ny) = (-dy / len * hw, dx / len * hw);
+        if !round {
+            p.add(Seg::Move(x0 + nx, y0 + ny));
+            p.add(Seg::Line(x1 + nx, y1 + ny));
+            p.add(Seg::Line(x1 - nx, y1 - ny));
+            p.add(Seg::Line(x0 - nx, y0 - ny));
+            p.add(Seg::Close);
+            return p;
+        }
+        // Round caps: a semicircle at each end, built from cubics.
+        let (ux, uy) = (dx / len, dy / len);
         p.add(Seg::Move(x0 + nx, y0 + ny));
         p.add(Seg::Line(x1 + nx, y1 + ny));
-        p.add(Seg::Line(x1 - nx, y1 - ny));
+        cap(&mut p, x1, y1, nx, ny, ux, uy, hw);
         p.add(Seg::Line(x0 - nx, y0 - ny));
+        cap(&mut p, x0, y0, -nx, -ny, -ux, -uy, hw);
         p.add(Seg::Close);
         p
     }
@@ -304,6 +320,13 @@ impl Path {
 
 fn abs(v: f32) -> f32 {
     if v < 0.0 { -v } else { v }
+}
+
+/// Semicircle from (cx+nx, cy+ny) to (cx-nx, cy-ny) bulging along (ux, uy).
+fn cap(p: &mut Path, cx: f32, cy: f32, nx: f32, ny: f32, ux: f32, uy: f32, r: f32) {
+    let k = r * K;
+    p.add(Seg::Cubic(cx + nx + ux * k, cy + ny + uy * k, cx + ux * r + nx * K, cy + uy * r + ny * K, cx + ux * r, cy + uy * r));
+    p.add(Seg::Cubic(cx + ux * r - nx * K, cy + uy * r - ny * K, cx - nx + ux * k, cy - ny + uy * k, cx - nx, cy - ny));
 }
 
 fn push(cur: &mut Vec<f32>, t: &Transform, x: f32, y: f32) {
@@ -806,6 +829,10 @@ impl Canvas {
             self.rgb(out, seed);
             return;
         }
+        if ch == 1 && grain == 0.0 {
+            self.gray_bytes(out, seed);
+            return;
+        }
         let salt = hash(seed.wrapping_mul(2654435761));
         let (w, h, px, o) = (self.w, self.h, &self.px[..], &mut out[..]);
         let mut y = 0;
@@ -955,6 +982,82 @@ impl Canvas {
                 }
                 p += 4;
                 q += 3;
+                x += 1;
+            }
+            y += 1;
+        }
+    }
+
+    /// bytes() for 8-bit gray without grain: dirty-box copy of the clear color,
+    /// then the same luminance, dither and rounding as the general path.
+    fn gray_bytes(&self, out: &mut Vec<u8>, seed: u32) {
+        let (w, h) = (self.w, self.h);
+        let cleared = self.cleared && self.below.len() == 0;
+        let (bx0, by0, bx1, by1) = if cleared { self.dirty } else { (0, 0, w, h) };
+        let (bx0, bx1) = if bx0 < bx1 { (bx0, bx1) } else { (0, 0) };
+        let mut plain: Vec<u8> = Vec::new();
+        if cleared {
+            let (r, g, b, _) = self.blank_of;
+            let y = (0.2126 * r + 0.7152 * g + 0.0722 * b) * 255.0;
+            let mut ph = 0;
+            while ph < 4 {
+                let mut unit = [0u8; 4];
+                let mut k = 0;
+                while k < 4 {
+                    let d = BAYER[ph * 4 + k] / 16.0 - 0.47;
+                    unit[k] = byte_of(y + d);
+                    k += 1;
+                }
+                let start = plain.len();
+                while plain.len() - start + 4 <= w {
+                    plain.extend_from_slice(&unit);
+                }
+                let rest = w - (plain.len() - start);
+                plain.extend_from_slice(&unit[..rest]);
+                ph += 1;
+            }
+        }
+        let (px, o) = (&self.px[..], &mut out[..]);
+        let mut y = 0;
+        while y < h {
+            let ph = (y + seed as usize) & 3;
+            let row = ph * 4;
+            let q0 = y * w;
+            let inside = !cleared || (y >= by0 && y < by1);
+            let (xa, xb) = if inside { (bx0, bx1) } else { (0, 0) };
+            if cleared {
+                let t = &plain[ph * w..(ph + 1) * w];
+                if xa >= xb {
+                    o[q0..q0 + w].copy_from_slice(t);
+                } else {
+                    o[q0..q0 + xa].copy_from_slice(&t[..xa]);
+                    o[q0 + xb..q0 + w].copy_from_slice(&t[xb..]);
+                }
+            }
+            let dither = [BAYER[row] / 16.0 - 0.47, BAYER[row + 1] / 16.0 - 0.47, BAYER[row + 2] / 16.0 - 0.47, BAYER[row + 3] / 16.0 - 0.47];
+            let mut x = xa;
+            let mut p = (y * w + x) * 4;
+            let mut q = q0 + x;
+            let mut skip = 0;
+            while x < xb {
+                let same = if skip > 0 {
+                    skip -= 1;
+                    false
+                } else if x >= 4 && px[p] == px[p - 16] && px[p + 1] == px[p - 15] && px[p + 2] == px[p - 14] && px[p + 3] == px[p - 13] {
+                    true
+                } else {
+                    skip = 7;
+                    false
+                };
+                if same {
+                    o[q] = o[q - 4];
+                } else {
+                    let d = dither[x & 3];
+                    let v = (0.2126 * px[p] + 0.7152 * px[p + 1] + 0.0722 * px[p + 2]) * 255.0 + d;
+                    o[q] = byte_of(v);
+                }
+                p += 4;
+                q += 1;
                 x += 1;
             }
             y += 1;

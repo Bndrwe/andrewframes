@@ -18,7 +18,7 @@ The binary is `build/af-o3` (`tools/build-o3.sh`, Rattle's optimizing compiler, 
 3. `af sheet scene.af sheet.png 24` and look at the PNG. It shows the film as a grid of moments. Check layout, timing and that nothing is off screen. To study one beat, give it a range: `af sheet scene.af beat.png 12 2 4`.
 4. `af still scene.af T f.png` for any moment that needs a close look.
 5. Repeat 1 to 4. Keep `motionblur` at 1 while iterating.
-6. `af render scene.af | sh -c "$(af ffmpeg scene.af out.mp4)"` once it looks right.
+6. `af mp4 scene.af out.mp4` once it looks right. The pipe `af render scene.af | sh -c "$(af ffmpeg scene.af out.mp4)"` does the same thing.
 
 ## Editing video
 

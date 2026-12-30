@@ -70,7 +70,11 @@ fn main() -> std::process::ExitCode {
 }
 END
 
+# Strip and LTO: the unstripped binary is ~4 MB of debug info; LTO is a few
+# seconds more compile time and a smaller, often faster binary. Overflow checks
+# stay on. RUSTFLAGS is appended so a caller can still pass target-cpu=native.
 # shellcheck disable=SC2086
 rustc --edition 2021 -C opt-level=3 -C codegen-units=1 -C overflow-checks=on \
+  -C lto=fat -C strip=symbols \
   -A warnings ${RUSTFLAGS:-} "$src/main.rs" -o "$out"
 ls -l "$out"

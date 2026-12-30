@@ -32,8 +32,10 @@ const HELP: &str = "af: motion graphics from a text file, drawn natively.
                                   the clips together under the graphics and mixes all
                                   the audio; writes OUT.mp4.sfx.wav first if the scene
                                   has sfx lines
+  af mp4 SCENE OUT.mp4            render and encode in one call (needs ffmpeg on PATH)
 
-  An MP4:  af render s.af | sh -c \"$(af ffmpeg s.af out.mp4)\"
+  An MP4:  af mp4 s.af out.mp4
+       or  af render s.af | sh -c \"$(af ffmpeg s.af out.mp4)\"
   The scene format is in AGENTS.md.";
 
 /// A JSON string. Control characters are escaped, so a path or error with a
@@ -180,6 +182,11 @@ fn cores() -> usize {
 }
 
 fn render(s: &Scene, args: &Vec<String>) -> Result<(), String> {
+    let mut out = std::io::stdout();
+    render_to(s, args, &mut out)
+}
+
+fn render_to<W: Write>(s: &Scene, args: &Vec<String>, out: &mut W) -> Result<(), String> {
     let (mut from, mut to) = (0, s.frames());
     let mut threads = cores();
     let mut i = 3;
@@ -206,7 +213,6 @@ fn render(s: &Scene, args: &Vec<String>) -> Result<(), String> {
     while workers.len() < threads {
         workers.push(Worker { canvas: Canvas::new(s.width, s.height), acc: Vec::new(), bytes: Vec::new() });
     }
-    let mut out = std::io::stdout();
     // While one batch renders, the batch before it is written out.
     let mut ready: Vec<Vec<u8>> = Vec::new();
     while ready.len() < threads {
@@ -403,6 +409,42 @@ fn hex(v: f32) -> String {
 /// alpha fades so overlaps crossfade; the graphics go on top. Their audio,
 /// the synthesized sfx and the audio lines are mixed.
 fn ffmpeg(s: &Scene, out: &str) -> Result<(), String> {
+    say(&ffmpeg_line(s, out)?);
+    Ok(())
+}
+
+/// One MP4: synthesize sfx if needed, spawn the ffmpeg command, pipe frames in.
+fn mp4(s: &Scene, scene_args: &Vec<String>, out_path: &str) -> Result<(), String> {
+    let cmd = ffmpeg_line(s, out_path)?;
+    let mut child = match std::process::Command::new("sh").arg("-c").arg(&cmd).stdin(std::process::Stdio::piped()).spawn() {
+        Ok(c) => c,
+        Err(_) => return Err(String::from("can't start ffmpeg: is it on PATH?")),
+    };
+    let mut stdin = match child.stdin.take() {
+        Some(p) => p,
+        None => return Err(String::from("can't open ffmpeg stdin")),
+    };
+    // render_to reads options from args[3..]; mp4's args[3] is the output path.
+    let mut rargs: Vec<String> = Vec::new();
+    rargs.push(scene_args[0].clone());
+    rargs.push(String::from("render"));
+    rargs.push(scene_args[2].clone());
+    render_to(s, &rargs, &mut stdin)?;
+    drop(stdin);
+    match child.wait() {
+        Ok(st) => {
+            if st.success() {
+                say(&format!("{{\"ok\":true,\"file\":{}}}", json(out_path)));
+                Ok(())
+            } else {
+                Err(String::from("ffmpeg failed"))
+            }
+        }
+        Err(_) => Err(String::from("ffmpeg failed")),
+    }
+}
+
+fn ffmpeg_line(s: &Scene, out: &str) -> Result<String, String> {
     let (w, h, fps) = (s.width, s.height, s.fps);
     let mut cmd = format!("ffmpeg -hide_banner -loglevel error -f rawvideo -pix_fmt {} -s {}x{} -r {} -i -", s.pix_fmt(), w, h, fps);
     let mut inputs = 1;
@@ -493,12 +535,13 @@ fn ffmpeg(s: &Scene, out: &str) -> Result<(), String> {
         }
     }
     cmd.push_str(&format!(
-        " -c:v libx264 -preset faster -crf 16 -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -t {} -movflags +faststart -y {}",
+        " -c:v libx264 -preset {} -crf {} -pix_fmt yuv420p -colorspace bt709 -color_primaries bt709 -color_trc bt709 -t {} -movflags +faststart -y {}",
+        s.preset,
+        num::show(s.crf),
         num::show(s.duration),
         quoted(out)
     ));
-    say(&cmd);
-    Ok(())
+    Ok(cmd)
 }
 
 fn run(args: &Vec<String>) -> Result<(), String> {
@@ -612,6 +655,11 @@ fn run(args: &Vec<String>) -> Result<(), String> {
             return Err(String::from("write af ffmpeg SCENE OUT.mp4"));
         }
         ffmpeg(&s, &args[3])?;
+    } else if cmd == "mp4" {
+        if args.len() < 4 {
+            return Err(String::from("write af mp4 SCENE OUT.mp4"));
+        }
+        mp4(&s, args, &args[3])?;
     } else {
         return Err(format!("unknown command `{}`; try `af help`", cmd));
     }

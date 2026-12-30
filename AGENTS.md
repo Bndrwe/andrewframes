@@ -9,6 +9,7 @@ af check scene.af                 # {"ok":true,...,"warnings":[...]} or {"ok":fa
 af still scene.af 3.5 frame.png   # look at one moment
 af sheet scene.af sheet.png 24    # look at the whole film at once
 af sheet scene.af beat.png 12 2 4 # or 12 frames from 2 s to 4 s, to look at one beat
+af mp4 scene.af out.mp4           # render and encode in one call
 af render scene.af | sh -c "$(af ffmpeg scene.af out.mp4)"
 ```
 
@@ -34,7 +35,7 @@ circle x=960 y=700 r=13
 
 | line | meaning |
 |---|---|
-| `video WxH fps=30 duration=S` | required, first. `fps` is a whole number from 1 to 240. Options: `gray` (one channel, smaller pipe), `motionblur=N` (subframes per frame), `shutter=0.5`, `grain=0.03`, `vignette=0.25`, `bg=#000` |
+| `video WxH fps=30 duration=S` | required, first. `fps` is a whole number from 1 to 240. Options: `gray` (one channel, smaller pipe), `motionblur=N` (subframes per frame), `shutter=0.5`, `grain=0.03`, `vignette=0.25`, `bg=#000`, `crf=16` (x264 quality, 0..51, lower is larger and sharper), `preset=faster` (x264 preset from `ultrafast` to `veryslow`) |
 | `font NAME=path.ttf` | TrueType font. Paths are relative to the scene file. The first font is the default |
 | `audio path.wav at=S volume=1` | a sound file, mixed in by the command `af ffmpeg` prints |
 | `sfx KIND at=S gain=1 f= len= to=` | a sound af makes itself (see Sound) |
@@ -49,7 +50,7 @@ circle x=960 y=700 r=13
 | `rect` | box centered on (x, y) | `w h radius stroke reveal` |
 | `circle` | disc at (x, y) | `r stroke` |
 | `ring` | arc band, 0 deg is up, clockwise | `r width angle sweep` |
-| `line` | from (x, y) to (x2, y2) | `width draw` (0..1, how much is drawn) |
+| `line` | from (x, y) to (x2, y2) | `width draw` (0..1, how much is drawn) `cap` (0 square ends, the default; 1 round caps) |
 | `group` | its indented children, transformed together | `x y scale rotate opacity blur px py` |
 | `repeat` | its children `n` times on a grid | `n cols dx dy dt` |
 | `burst` | `n` particles thrown out from (x, y) at `from` | `n reach life r value` (seed) |
@@ -72,7 +73,7 @@ Copy `k` sits at `(k % cols) * dx, (k / cols) * dy` from the first and runs its 
 
 Any of these can be set once (`size=120`) or animated (a track line):
 
-`x y x2 y2 w h r width size scale rotate opacity blur tracking radius sweep angle draw stagger rise ldur lstart reveal fill from to align stroke px py value n cols dx dy dt reach life inner outer len decimals`
+`x y x2 y2 w h r width size scale rotate opacity blur tracking radius sweep angle draw stagger rise ldur lstart reveal fill from to align stroke px py value n cols dx dy dt reach life inner outer len decimals cap`
 
 Defaults: `w=h=100 r=50 width=4 size=100 scale=1 opacity=1 sweep=360 draw=1 reveal=1 fill=1 align=0.5 ldur=0.6 n=1 reach=300 life=0.8 inner=380 outer=700 len=900`, `to` is the video's end, `lstart` is `from`, everything else 0. `burst` defaults to `n=40 r=6`, `rays` to `n=72 r=6`, and a `group`'s `px py` to the video's center.
 

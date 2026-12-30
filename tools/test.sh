@@ -429,5 +429,41 @@ else
   echo "skip editing: no ffmpeg"
 fi
 
+# Arabic frames must stay the same as main: outlining with the glyph transform,
+# including composite components and implied TrueType midpoints.
+"$af" render "$root/examples/arabic.af" --to 1 > "$t/arabic.raw" 2>/dev/null
+set -- $(cksum "$t/arabic.raw")
+[ "$1 $2" = "1056463977 186624000" ] && ok "arabic frames match main" || no "arabic frames match main ($1 $2)"
+
+# PNG stills are compressed: smaller than the raw frame, and ffmpeg reads the same pixels.
+printf 'video 64x64 fps=1 duration=1 gray\nrect x=32 y=32 w=40 h=40 fill=1\n' > "$t/png.af"
+"$af" still "$t/png.af" 0 "$t/png.png" >/dev/null
+ffmpeg -v error -i "$t/png.png" -f rawvideo -pix_fmt gray - > "$t/png.raw"
+"$af" render "$t/png.af" --to 1 > "$t/png-frame.raw" 2>/dev/null
+[ "$(wc -c < "$t/png.png")" -lt 4096 ] && cmp -s "$t/png.raw" "$t/png-frame.raw" &&
+  ok "compressed png matches the frame" || no "compressed png matches the frame"
+
+# Round caps are optional; default lines stay square.
+printf 'video 64x64 fps=1 duration=1 gray\nline x=16 y=32 x2=48 y2=32 width=12 cap=1\n' > "$t/cap.af"
+has "round caps parse" '"ok":true' "$af" check "$t/cap.af"
+frame "$t/cap.af"
+# A round cap extends past the endpoint; a square cap of the same line would not light x=10.
+set -- $(pix 10 32)
+[ "${1:-0}" -gt 40 ] && ok "round cap reaches past the end" || no "round cap reaches past the end ($1)"
+
+# crf and preset reach the ffmpeg command; defaults stay faster / 16.
+printf 'video 64x64 fps=1 duration=1 gray crf=28 preset=veryfast\n' > "$t/crf.af"
+cmd=$("$af" ffmpeg "$t/crf.af" "$t/crf.mp4")
+printf '%s\n' "$cmd" | grep -q -- '-preset veryfast' && printf '%s\n' "$cmd" | grep -q -- '-crf 28' &&
+  ok "crf and preset reach ffmpeg" || no "crf and preset reach ffmpeg: $cmd"
+cmd=$("$af" ffmpeg "$t/short.af" "$t/short.mp4")
+printf '%s\n' "$cmd" | grep -q -- '-preset faster' && printf '%s\n' "$cmd" | grep -q -- '-crf 16' &&
+  ok "default encode is preset faster crf 16" || no "default encode is preset faster crf 16: $cmd"
+
+if command -v ffmpeg >/dev/null; then
+  "$af" mp4 "$t/short.af" "$t/oneshot.mp4" >/dev/null 2>&1
+  has "af mp4 writes a film" '1.0' probe "$t/oneshot.mp4" format=duration
+fi
+
 [ "$fails" = 0 ] && echo "all passed" || echo "$fails failed"
 exit "$fails"
